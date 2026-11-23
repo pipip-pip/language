@@ -3775,13 +3775,6 @@ button[class=""]:focus-visible::after {
   border-radius: var(--radius-small);
 }
 
-/* The scores, one topic per line */
-#try-topics-result {
-  white-space: pre-wrap;
-  color: var(--text);
-  margin: 8px 0 0;
-}
-
 button:disabled,
 button[aria-disabled="true"] {
   opacity: 0.5;

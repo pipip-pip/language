@@ -1936,7 +1936,6 @@ sentenceForm.addEventListener("submit", async function (event) {
 
 // ===== Topic status messages =====
 const topicStatus = document.getElementById("topic-status"); // Under the Add button
-const aiStatusText = document.getElementById("ai-status");   // In Settings
 
 function showTopicStatus() {
   let message = "";
@@ -1949,63 +1948,9 @@ function showTopicStatus() {
   }
   topicStatus.textContent = message;
   topicStatus.hidden = message === "";
-
-  aiStatusText.textContent = {
-    "not loaded": "Topic model: not downloaded yet (it downloads when first needed).",
-    "loading": "Topic model: downloading… " + aiProgress + "%",
-    "ready": "Topic model: ready ✓",
-    "failed": "Topic model: couldn't load. Keywords are used instead. Check your internet and try again.",
-  }[aiStatus];
 }
 
 onAiStatusChange = showTopicStatus; // ai-topics.js calls this when the model's status changes
-
-
-// ===== Settings: check the topics of all sentences again =====
-const detectTopicsButton = document.getElementById("detect-topics-button");
-const detectTopicsResult = document.getElementById("detect-topics-result");
-
-detectTopicsButton.addEventListener("click", async function () {
-  detectTopicsButton.disabled = true;
-  detectTopicsResult.hidden = false;
-
-  // One at a time, so the progress can be shown
-  const all = sentences.slice();
-  for (let i = 0; i < all.length; i++) {
-    detectTopicsResult.textContent = "Checking sentence " + (i + 1) + " of " + all.length + "…";
-    await updateTopics(all[i]);
-  }
-
-  detectTopicsResult.textContent = "Done! Checked " + all.length + " sentences.";
-  detectTopicsButton.disabled = false;
-});
-
-
-// ===== Settings: try a sentence =====
-// Shows how well a sentence fits every topic, to see how the model decides
-const tryTopicsForm = document.getElementById("try-topics-form");
-const tryTopicsInput = document.getElementById("try-topics-input");
-const tryTopicsResult = document.getElementById("try-topics-result");
-
-tryTopicsForm.addEventListener("submit", async function (event) {
-  event.preventDefault();
-  const text = tryTopicsInput.value.trim();
-  if (text === "") {
-    return;
-  }
-  tryTopicsResult.textContent = "Thinking…";
-
-  try {
-    const scores = await scoreTopics(text, myLanguage || "");
-    const chosen = await findTopics(text, myLanguage || "");
-    tryTopicsResult.textContent = "Topics: " + (chosen.join(", ") || "none") + "\n\nScores:\n" +
-      scores.map(function (item) {
-        return item.topic + ": " + item.score.toFixed(2);
-      }).join("\n");
-  } catch {
-    tryTopicsResult.textContent = "The topic model couldn't load. Check your internet and try again.";
-  }
-});
 
 
 // ===== Study: Select entry =====
@@ -2276,6 +2221,12 @@ function showImmerseView(viewId) {
     const isThisOne = button.dataset.view === viewId;
     button.classList.toggle("selected", isThisOne);
     document.getElementById(button.dataset.view).hidden = !isThisOne;
+  });
+  // The HIGHLIGHT row only makes sense in Pure Text and Grammar Lens, so hide it in Word Focus
+  const showHighlightRow = viewId === "pure-text" || viewId === "grammar-lens";
+  ["follow-along", "audio-follow-label"].forEach(function (name) {
+    const element = document.getElementById(name) || document.querySelector("." + name);
+    element.style.display = showHighlightRow ? "" : "none";
   });
   if (viewId === "grammar-lens") {
     showGrammarLens(); // Colour the nouns of the selected entry (asks GPT if needed)
@@ -3023,12 +2974,24 @@ function entryTiming(entry) {
     const matches = lineUpWords(
       words.map(function (word) { return plainWord(entry.text.slice(word.from, word.to)); }),
       heard.map(function (word) { return plainWord(word.word); }));
+    // A lone match with no matched neighbour is usually a coincidence (a short word like "a" or
+    // "the" said in a title or the next sentence), so only trust it if it's a long, exact word
+    const mineWords = words.map(function (word) { return plainWord(entry.text.slice(word.from, word.to)); });
+    const trusted = matches.map(function (match, i) {
+      if (match < 0) return -1;
+      const before = i > 0 && matches[i - 1] >= 0 && matches[i - 1] === match - 1;
+      const after = i < matches.length - 1 && matches[i + 1] === match + 1;
+      const strong = mineWords[i].length >= 5 && mineWords[i] === plainWord(heard[match].word);
+      return before || after || strong ? match : -1;
+    });
+    matches.splice(0, matches.length, ...trusted);
+    estimated = false; // We have a real transcript: never guess, only light up words we really heard
     if (matches.some(function (match) { return match >= 0; })) {
-      estimated = false;
       words.forEach(function (word, i) {
         if (matches[i] >= 0) {
           word.start = heard[matches[i]].start;
           word.end = heard[matches[i]].end;
+          word.heard = true;
         }
       });
       // Words that weren't matched: share the time between the matched words around them
@@ -3040,24 +3003,42 @@ function entryTiming(entry) {
         const from = i > 0 ? words[i - 1].end : start;
         const to = k < words.length ? words[k].start : Math.max(end, from);
         shareTime(words.slice(i, k), entry.text, from, Math.max(from, to), false);
+        // Only light up a missing word when it sits snugly between two heard words
+        // (whisper spelled it differently). At the edges, or across a long gap, it wasn't said.
+        if (i > 0 && k < words.length && to - from <= 0.4 * (k - i) + 0.6) {
+          words.slice(i, k).forEach(function (word) { word.heard = true; });
+        }
         i = k;
       }
     }
   }
-  if (estimated) shareTime(words, entry.text, start, end, true);
+  // Nothing matched at all: guess times only so tapping a word can still play from it (nothing lights up)
+  if (!estimated && words.length > 0 && words[0].start === undefined) shareTime(words, entry.text, start, end, true);
+  if (estimated) {
+    shareTime(words, entry.text, start, end, true);
+    words.forEach(function (word) { word.heard = true; });
+  }
   const result = { words: words, estimated: estimated };
   timingCache.set(entry.id, { key: key, heard: heardAll, result: result });
   return result;
 }
 
 // Which word is being said at this time in the file (-1 = none yet)
+// Only words that were really heard light up, and only while they're being said (plus a short
+// moment after), so a title or other speech that isn't in the entry lights up nothing.
+const WORD_LINGER_SECONDS = 0.35;
 function wordIndexAtTime(timing, time) {
-  let index = -1;
-  for (let i = 0; i < timing.words.length; i++) {
-    if (timing.words[i].start <= time) index = i;
-    else break;
+  const words = timing.words;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i];
+    if (!word.heard || word.start > time) continue;
+    // Stay lit until the next heard word starts, if that's soon; otherwise go dark a moment after it ends
+    let next = null;
+    for (let k = i + 1; k < words.length; k++) if (words[k].heard) { next = words[k]; break; }
+    const until = next && next.start - word.end <= WORD_LINGER_SECONDS ? next.start : word.end + WORD_LINGER_SECONDS;
+    if (time < until) return i;
   }
-  return index;
+  return -1;
 }
 
 // Which word is at this place in the text (for the device voice)
