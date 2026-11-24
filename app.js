@@ -2633,6 +2633,7 @@ async function loadAllTimings() {
   }
   showAllTimingStatus();
   refreshFollowAlong();
+  getAllTimings(); // Any audio still without exact timing gets it now, in the background
 }
 
 // The language code OpenAI wants, e.g. "Polish" → "pl"
@@ -2806,7 +2807,9 @@ function fillTimingStatus(box, item) {
     text.textContent = "✓ Exact timing ready";
     box.append(text);
   } else {
-    box.append(makeButton("Get exact timing", "small-button", function () { getExactTiming(item.id); }));
+    // Every audio is timed automatically (see getAllTimings), so there's no button here
+    text.textContent = openaiKey ? "Waiting for exact timing…" : "Timing: estimated (add an OpenAI key in Settings for exact timing)";
+    box.append(text);
   }
 }
 
@@ -2821,31 +2824,38 @@ function showAllTimingStatus() {
   audioLibrary.forEach(function (item) { showTimingStatus(item.id); });
 }
 
-// Settings: get the timing for every audio that doesn't have it yet, one after another
-const timingAllButton = document.getElementById("timing-all");
+// Get the exact timing for every saved audio that doesn't have it yet, one after another.
+// It runs by itself at start-up and when a key is saved, so nobody has to press a button.
+// The progress is shown in Settings.
 const timingAllStatus = document.getElementById("timing-all-status");
-timingAllButton.addEventListener("click", async function () {
-  const missing = audioLibrary.filter(function (item) { return !audioTimings.has(item.id); });
+let timingAllRunning = false;
+async function getAllTimings() {
+  if (timingAllRunning) return; // Already going: it picks up every file itself
+  const missing = audioLibrary.filter(function (item) {
+    // Skip files that already failed, so a broken file isn't sent again on every start ("Try again" is still there)
+    const state = timingState.get(item.id);
+    return !audioTimings.has(item.id) && !(state && state.state === "failed");
+  });
   timingAllStatus.hidden = false;
   if (missing.length === 0) {
-    timingAllStatus.textContent = "Every audio already has exact timing.";
+    timingAllStatus.textContent = audioLibrary.length > 0 ? "Every audio has exact timing." : "";
     return;
   }
   if (!openaiKey) {
-    timingAllStatus.textContent = "Add your OpenAI API key above first.";
+    timingAllStatus.textContent = missing.length + " audio(s) use estimated timing. Add your OpenAI API key above to get exact timing.";
     return;
   }
-  timingAllButton.disabled = true;
+  timingAllRunning = true;
   let failed = 0;
   for (let i = 0; i < missing.length; i++) {
-    timingAllStatus.textContent = "Getting timing… " + (i + 1) + " of " + missing.length;
+    timingAllStatus.textContent = "Getting exact timing… " + (i + 1) + " of " + missing.length;
     await getExactTiming(missing[i].id);
     if (!audioTimings.has(missing[i].id)) failed++;
   }
   timingAllStatus.textContent = (missing.length - failed) + " of " + missing.length + " ready." +
     (failed > 0 ? " " + TIMING_ERROR : "");
-  timingAllButton.disabled = false;
-});
+  timingAllRunning = false;
+}
 
 // ----- Matching the transcript's words to an entry's own words -----
 
@@ -3600,6 +3610,8 @@ openaiForm.addEventListener("submit", function (event) {
   save("openaiKey", openaiKey);
   save("openaiModel", openaiModel);
   showOpenaiStatus();
+  showAllTimingStatus();
+  getAllTimings(); // With a key, every audio can now get its exact timing
 });
 
 openaiForget.addEventListener("click", function () {
@@ -4321,9 +4333,100 @@ explainPanel.addEventListener("touchend", function () {
   if (swipeDistance > 90) closeExplanation(); // Pulled down far enough
 });
 
-// ----- Play this sentence (once, with the device's voice) -----
+// ----- Play this sentence (once) -----
+// If the entry has its own audio, the sentence is cut out of it: its first and last words are
+// looked up in the exact word timing, so you hear the real speaker. Otherwise the device's voice reads it.
 
-explainPlay.addEventListener("click", function () {
+// Where this sentence is in the entry's audio: { start, end } in seconds, or null if it can't be found
+function sentenceAudioPart(entry, sentenceText) {
+  if (!entry || !entry.audioId) return null;
+  const place = entry.text.indexOf(sentenceText);
+  if (place < 0) return null;
+  // The whole entry is this one sentence: simply its own part
+  if (entry.text.trim() === sentenceText.trim()) {
+    return { start: entry.audioStart || 0, end: entry.audioEnd === undefined ? null : entry.audioEnd };
+  }
+  if (!audioTimings.has(entry.audioId)) return null; // Only exact timing is good enough to cut a sentence
+  const timing = entryTiming(entry);
+  // The words of the sentence that were really heard in the audio
+  const heard = timing.words.filter(function (word) {
+    return word.heard && word.from >= place && word.to <= place + sentenceText.length;
+  });
+  if (heard.length === 0) return null;
+  // The words said just before and just after the sentence (in the whole transcript), so the
+  // cut can be moved into the silence between them, never into a neighbouring word
+  const all = audioTimings.get(entry.audioId);
+  const first = all.findIndex(function (word) { return word.start === heard[0].start; });
+  const last = all.findIndex(function (word) { return word.end === heard[heard.length - 1].end; });
+  return {
+    start: heard[0].start,
+    end: heard[heard.length - 1].end,
+    before: first > 0 ? all[first - 1].end : null,
+    after: last >= 0 && last < all.length - 1 ? all[last + 1].start : null,
+    exact: true,
+  };
+}
+
+// The quietest moment between two times, in small steps (for cutting in a short pause)
+function quietestShortMoment(buffer, from, to) {
+  const step = Math.floor(buffer.sampleRate * 0.02); // 20 ms
+  const a = Math.max(0, Math.floor(from * buffer.sampleRate));
+  const b = Math.min(buffer.length, Math.floor(to * buffer.sampleRate));
+  if (b - a < step) return (from + to) / 2;
+  const channels = [];
+  for (let c = 0; c < buffer.numberOfChannels; c++) channels.push(buffer.getChannelData(c));
+  let best = (from + to) / 2;
+  let bestLoudness = Infinity;
+  for (let start = a; start + step <= b; start += step) {
+    let loudness = 0;
+    for (const channel of channels) {
+      for (let i = start; i < start + step; i += 2) loudness += channel[i] * channel[i];
+    }
+    if (loudness < bestLoudness) {
+      bestLoudness = loudness;
+      best = (start + step / 2) / buffer.sampleRate;
+    }
+  }
+  return best;
+}
+
+// Whisper's word times are a little rough: a word often starts a moment before its time, and
+// its last sound rings on after its end. So the cut is moved outwards into the pause next to the
+// sentence: at its quietest moment, but no further than a short way and never into the next word.
+const SENTENCE_LEAD_SECONDS = 0.6;  // How far before the first word we may start
+const SENTENCE_TRAIL_SECONDS = 0.8; // How far after the last word we may end
+function cutInPauses(buffer, part) {
+  const earliest = Math.max(0, part.before !== null ? part.before : part.start - SENTENCE_LEAD_SECONDS, part.start - SENTENCE_LEAD_SECONDS);
+  const latest = Math.min(buffer.duration, part.after !== null ? part.after : part.end + SENTENCE_TRAIL_SECONDS, part.end + SENTENCE_TRAIL_SECONDS);
+  const start = earliest < part.start ? quietestShortMoment(buffer, earliest, part.start) : part.start;
+  const end = latest > part.end ? quietestShortMoment(buffer, part.end, latest) : part.end;
+  // playPart adds a short tail after the end: take it off, so the tail ends in the pause too
+  return { start: start, end: Math.max(part.end, end - TAIL_SECONDS) };
+}
+
+explainPlay.addEventListener("click", async function () {
+  const part = sentenceAudioPart(explainEntry, explainText);
+  if (!part) {
+    speakExplainSentence();
+    return;
+  }
+  stopAudio();
+  wakeUpAudio(); // Still part of the tap (iPhone only allows sound that starts from a tap)
+  const entry = explainEntry;
+  let times = part;
+  if (part.exact) {
+    try {
+      times = cutInPauses(await decodeAudioFile(entry.audioId), part);
+    } catch { /* playPart below shows the problem and falls back to the voice */ }
+  }
+  playPart(entry.audioId, times.start, times.end, audioSpeed, {
+    whenEnded: function () {},
+    // The file can't be played: read the sentence with the device's voice instead
+    whenFailed: function () { speakExplainSentence(); },
+  });
+});
+
+function speakExplainSentence() {
   if (!("speechSynthesis" in window)) {
     explainPlay.textContent = "This browser can't read text aloud";
     return;
@@ -4343,7 +4446,7 @@ explainPlay.addEventListener("click", function () {
   }
   utterance.rate = 0.9 * audioSpeed; // The same pace as the listening loop
   speechSynthesis.speak(utterance);
-});
+}
 
 // ----- Showing the explanation -----
 
