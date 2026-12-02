@@ -84,7 +84,19 @@
     <nav id="study-nav">
       <button type="button" class="subtab active" data-subtab="practice-panel">Practice</button>
       <button type="button" class="subtab" data-subtab="immerse-panel">Immerse</button>
+      <button type="button" class="subtab" data-subtab="review-panel">Review</button>
     </nav>
+
+    <!-- Review: questions mixing the words and grammar of all your entries in this language -->
+    <section class="box" id="review-panel" hidden>
+      <h2>Review</h2>
+      <p class="hint">Questions on the words and grammar of all your entries in this language, mixed together. Uses the level and focus chosen in Practice. Entries opened in Word Focus or Explain give the best questions.</p>
+      <button type="button" id="make-review">Mix it up</button>
+      <div class="panel-scroll">
+      <p id="review-status" class="hint status-line" hidden></p>
+      <ol id="review-list"></ol>
+      </div>
+    </section>
 
     <section class="box" id="practice-panel">
       <h2>Practice</h2>

@@ -2929,6 +2929,7 @@ textarea {
 .quiz-glossary,
 .quiz-translation,
 .backup-warning,
+.learning-folder,
 .type-meta {
   font-family: var(--font-meta);
   font-weight: var(--meta-weight);
@@ -4474,7 +4475,8 @@ button[aria-disabled="true"] {
 }
 
 /* ===== Practice: questions ===== */
-#quiz-list {
+#quiz-list,
+#review-list {
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
@@ -4772,12 +4774,23 @@ button[aria-disabled="true"] {
   background: var(--chip);
   color: var(--chip-text);
 }
-.learning-text {
+/* The entry text, with its folder in small letters underneath */
+.learning-words {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.learning-text,
+.learning-folder {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.learning-folder {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--muted);
 }
 #learning-list .learn-button {
   padding: 0 8px;

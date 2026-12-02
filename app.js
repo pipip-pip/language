@@ -141,11 +141,14 @@ async function addToAudioLibrary(file, language, source) {
 //   Speed 1×: Web Audio plays the samples directly.
 //   Other speeds: Web Audio would change the pitch of the voice, so the exact part is copied into
 //   a small WAV file and played by an <audio> element, which keeps the pitch natural.
-// Either way a part sounds the same: it plays a little past its end time, so the last sound isn't
-// cut off, with a fade too tiny to hear at the very start and end, just to avoid a click.
+// Either way a part sounds the same: it plays half a second past its end time, so the last sound isn't
+// cut off: a fade too tiny to hear at the start (no click), and a soft fade-out at the end.
 // The saved start and end times never change; this is only how a part is played.
-const TAIL_SECONDS = 0.25;
-const CLICK_FADE_SECONDS = 0.01;
+// The tail is long and the end fades out softly over END_FADE_SECONDS, so a voice that's still
+// ringing (or an End time set a bit early) fades away instead of being cut off.
+const TAIL_SECONDS = 0.5;
+const CLICK_FADE_SECONDS = 0.01; // The start: a fade too tiny to hear, just to avoid a click
+const END_FADE_SECONDS = 0.35;
 let audioContext = null;
 const speedPlayer = new Audio(); // One <audio> element, used only for the other speeds
 let speedPlayerUnlocked = false;
@@ -370,7 +373,7 @@ async function playPart(audioId, start, end, speed, handlers) {
     return;
   }
   part.to = Math.min(partEnd + TAIL_SECONDS, part.buffer.duration); // The tail, but never past the file's end
-  part.fadeOutFrom = Math.max(from, part.to - CLICK_FADE_SECONDS);
+  part.fadeOutFrom = Math.max(from, part.to - END_FADE_SECONDS); // A soft fade over the tail
   startPartSound(part, from);
 }
 
@@ -2011,6 +2014,15 @@ function makeLearnButton(sentence, label) {
   return button;
 }
 
+// The name of the group an entry is listed under in "Select entry" (same rules as showEntries):
+// a named source first, then its audio file, then a link, else "Without source"
+function learningFolderName(sentence) {
+  const source = (sentence.source || "").trim().replace(/\s+/g, " ");
+  if (source && !webAddress(source)) return source;
+  if (sentence.audioId && audioFileName(sentence.audioId)) return entryGroupName(sentence.audioId);
+  return source || "Without source";
+}
+
 function showLearning() {
   learningList.innerHTML = "";
   const hasEntries = myLanguage && sentences.some(function (sentence) { return sentence.language === myLanguage; });
@@ -2031,10 +2043,17 @@ function showLearning() {
     const text = document.createElement("span");
     text.className = "learning-text";
     text.textContent = sentence.text;
+    // Under it, the folder (group) the entry is in, so you know where to find it in the list
+    const folder = document.createElement("span");
+    folder.className = "learning-folder";
+    folder.textContent = learningFolderName(sentence);
+    const words = document.createElement("span");
+    words.className = "learning-words";
+    words.append(text, folder);
     const remove = makeLearnButton(sentence, "×");
     remove.setAttribute("aria-label", "Remove from Currently learning");
     remove.dataset.tip = "Remove";
-    item.append(number, text, remove);
+    item.append(number, words, remove);
     item.addEventListener("click", function () {
       selectedEntry = selectedEntry === sentence ? null : sentence;
       showEntries();
@@ -2600,6 +2619,27 @@ function stopAudioIfEntryChanged() {
   if (audioPlaying && audioEntry !== selectedEntry) {
     stopAudio();
   }
+  clearPracticeIfEntryChanged();
+}
+
+// The questions belong to one entry. When another entry is selected, the old ones are wiped,
+// so you never answer questions about a sentence that isn't shown.
+// ("var" and getElementById, because this can run at start-up, before the Practice code below is read)
+var practiceEntry = null; // The entry the questions on screen (or being made) are about
+function clearPracticeIfEntryChanged() {
+  // Review questions belong to a language: wipe them when another language is chosen
+  const review = document.getElementById("review-list");
+  if (review.dataset.language && review.dataset.language !== myLanguage) {
+    review.innerHTML = "";
+    review.dataset.language = "";
+    document.getElementById("review-status").hidden = true;
+  }
+  if (practiceEntry === selectedEntry) return;
+  practiceEntry = null;
+  document.getElementById("quiz-list").innerHTML = "";
+  const status = document.getElementById("quiz-status");
+  status.textContent = "";
+  status.hidden = true;
 }
 
 showLoops();
@@ -4910,11 +4950,22 @@ const makeQuestionsButton = document.getElementById("make-questions");
 const quizStatus = document.getElementById("quiz-status");
 const quizList = document.getElementById("quiz-list");
 
-let quizScore = { answered: 0, correct: 0, total: 0 };
+// Two places show questions: Practice (one entry) and Review (all entries mixed).
+// Each "quiz area" keeps its own list, status line, button and score, so they never mix up.
+const practiceQuiz = { list: quizList, status: quizStatus, button: makeQuestionsButton, score: null };
+const reviewQuiz = {
+  list: document.getElementById("review-list"),
+  status: document.getElementById("review-status"),
+  button: document.getElementById("make-review"),
+  score: null,
+};
+practiceQuiz.list.quizArea = practiceQuiz;
+reviewQuiz.list.quizArea = reviewQuiz;
 
-function showQuizStatus(message) {
-  quizStatus.textContent = message;
-  quizStatus.hidden = !message;
+function showQuizStatus(message, area) {
+  area = area || practiceQuiz;
+  area.status.textContent = message;
+  area.status.hidden = !message;
 }
 
 // How the practice target is written in GPT's instructions and in the status line.
@@ -4966,7 +5017,10 @@ function questionRule(type, words, genders, target, guideLanguage) {
     return "type \"form\": a short sentence with one " + words.one + " replaced by ___ and its base form in brackets " +
       "after the gap, e.g. \"Idę do ___ (bankomat).\"; 3 options (4 for B1 and above) that are different forms of " +
       "that word; answer_index is the correct one. Put the sentence with the gap in question and leave passage \"\"; " +
-      "never write the completed sentence anywhere.";
+      "never write the completed sentence anywhere. If another option would also be correct in the gap with the " +
+      "other number (singular instead of plural, or plural instead of singular), list it in also_correct with a " +
+      "short explanation that names the number, e.g. \"Singular: ...\"; also start the main explanation with its " +
+      "number then, e.g. \"Plural: ...\".";
   }
   if (type === "order") {
     return "type \"order\": answer_sentence is one short correct sentence (4-8 words) using words from the sentence. " +
@@ -5037,7 +5091,8 @@ async function askForQuestions(entry, level, target, plan) {
       },
       {
         role: "user",
-        content: "Learner's sentence (" + entry.language + "): " + entry.text +
+        // Review uses a made-up "entry" holding many sentences plus their words and grammar (see reviewEntry)
+        content: (entry.reviewPart || "Learner's sentence (" + entry.language + "): " + entry.text) +
           (entry.topics.length > 0 ? "\nTopics: " + entry.topics.join(", ") : "") + knownPart,
       },
     ],
@@ -5067,6 +5122,20 @@ async function askForQuestions(entry, level, target, plan) {
                   answer_sentence: { type: "string" },
                   explanation: { type: "string", description: "Written in " + guideLanguage + "." },
                   translation: { type: "string", description: "English translation of the full sentence(s); \"\" for odd and gender." },
+                  // Form questions: options that are right too, in the other number (singular / plural)
+                  also_correct: {
+                    type: "array",
+                    description: "Form question only, else []: other options that are also correct with the other number (singular/plural).",
+                    items: {
+                      type: "object",
+                      properties: {
+                        option_index: { type: "integer" },
+                        explanation: { type: "string", description: "Written in " + guideLanguage + ", starting with the number, e.g. \"Singular: ...\"." },
+                      },
+                      required: ["option_index", "explanation"],
+                      additionalProperties: false,
+                    },
+                  },
                   glossary: {
                     type: "array",
                     items: {
@@ -5080,7 +5149,7 @@ async function askForQuestions(entry, level, target, plan) {
                     },
                   },
                 },
-                required: ["type", "instruction", "passage", "question", "options", "answer_index", "answer_sentence", "explanation", "translation", "glossary"],
+                required: ["type", "instruction", "passage", "question", "options", "answer_index", "answer_sentence", "explanation", "translation", "also_correct", "glossary"],
                 additionalProperties: false,
               },
             },
@@ -5108,6 +5177,11 @@ async function askForQuestions(entry, level, target, plan) {
     if (!WORD_HELP_LEVELS.includes(level)) {
       question.glossary = []; // Word help is only for A1-B1
     }
+    // Only form questions can have a second right answer (singular / plural), and only a real, different option
+    question.also_correct = (question.type === "form" ? question.also_correct || [] : []).filter(function (item) {
+      return item.option_index >= 0 && item.option_index < question.options.length
+        && item.option_index !== question.answer_index;
+    });
     if (question.type === "order") {
       return question.answer_sentence.trim().split(/\s+/).length >= 2;
     }
@@ -5162,10 +5236,13 @@ function markAnswer(card, correct, explanation, translation) {
     card.append(english);
   }
 
-  quizScore.answered++;
-  if (correct) quizScore.correct++;
-  if (quizScore.answered === quizScore.total) {
-    showQuizStatus("Done: " + quizScore.correct + " / " + quizScore.total + " correct. Press Make questions for new ones.");
+  // The score of the area (Practice or Review) this card is in
+  const area = card.parentElement.quizArea;
+  const score = area.score;
+  score.answered++;
+  if (correct) score.correct++;
+  if (score.answered === score.total) {
+    showQuizStatus("Done: " + score.correct + " / " + score.total + " correct. Press the button below for new ones.", area);
   }
 }
 
@@ -5178,9 +5255,19 @@ function makeChoiceQuestion(card, question) {
     const genderClass = question.type === "gender" ? " gender-option noun " + option : "";
     const button = makeButton(option, "filter-button quiz-option" + genderClass, function () {
       options.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
-      button.classList.add(index === question.answer_index ? "right" : "wrong");
+      // A form that is right in the other number (e.g. singular when plural was meant) counts as right too
+      const alsoRight = (question.also_correct || []);
+      const correct = index === question.answer_index
+        || alsoRight.some(function (item) { return item.option_index === index; });
+      button.classList.add(correct ? "right" : "wrong");
       options.children[question.answer_index].classList.add("right"); // Always show the right one
-      markAnswer(card, index === question.answer_index, question.explanation, question.translation);
+      // Explain every right answer, e.g. "Plural: …" and "Singular: …"
+      let explanation = question.explanation;
+      alsoRight.forEach(function (item) {
+        options.children[item.option_index].classList.add("right");
+        explanation += " " + question.options[item.option_index] + " – " + item.explanation;
+      });
+      markAnswer(card, correct, explanation, question.translation);
     });
     options.append(button);
   });
@@ -5242,10 +5329,12 @@ function hideAnswers(question) {
   }
 }
 
-// Show the questions
-function showQuestions(questions) {
+// Show the questions (in Practice, or in Review when area is reviewQuiz)
+function showQuestions(questions, area) {
+  area = area || practiceQuiz;
+  const quizList = area.list; // Only this area's list, below
   quizList.innerHTML = "";
-  quizScore = { answered: 0, correct: 0, total: questions.length };
+  area.score = { answered: 0, correct: 0, total: questions.length };
 
   questions.forEach(function (question, index) {
     const card = document.createElement("li");
@@ -5310,7 +5399,7 @@ function showQuestions(questions) {
   });
 
   // Under the last question: a button for a fresh set, so there's no need to scroll back up.
-  // It does the same as "Let's go" (same entry, level and focus), then jumps up to the new questions.
+  // It does the same as the area's main button ("Let's go" or "Mix it up"), then jumps up to the new questions.
   const more = document.createElement("li");
   more.className = "quiz-more";
   // A plain button with no class, so it gets the same main-button look as "Let's go" in every theme
@@ -5318,8 +5407,8 @@ function showQuestions(questions) {
   moreButton.type = "button";
   moreButton.textContent = "New set of questions";
   moreButton.addEventListener("click", function () {
-    makeQuestionsButton.click();
-    quizStatus.scrollIntoView({ behavior: "smooth", block: "center" });
+    area.button.click();
+    area.status.scrollIntoView({ behavior: "smooth", block: "center" });
   });
   more.append(moreButton);
   quizList.append(more);
@@ -5339,10 +5428,16 @@ makeQuestionsButton.addEventListener("click", async function () {
   const level = myLevel || "A2"; // No level picked: a gentle A2
   makeQuestionsButton.disabled = true;
   quizList.innerHTML = "";
+  practiceEntry = entry;
   showQuizStatus("Making " + level + " questions about " + practiceTarget + "s…");
 
   try {
     const questions = await makeQuestionSet(entry, level, practiceTarget);
+    // Another entry was chosen while waiting: these questions are about the old one, so drop them
+    if (selectedEntry !== entry) {
+      makeQuestionsButton.disabled = false;
+      return;
+    }
     if (questions.length === 0) {
       showQuizStatus("GPT's questions couldn't be used. Please try again.");
     } else {
@@ -5353,6 +5448,92 @@ makeQuestionsButton.addEventListener("click", async function () {
     showQuizStatus(error.message);
   }
   makeQuestionsButton.disabled = false;
+});
+
+
+// ===== Review: questions mixing all the entries of a language =====
+// A Review set is made from up to REVIEW_ENTRIES random entries, with the words saved in their
+// Word Focus and the grammar points saved in their explanations. They are put into one made-up
+// "entry", so the normal question maker (makeQuestionSet) can be used as it is.
+const REVIEW_ENTRIES = 8;
+const REVIEW_WORDS = 40;   // At most this many words, to keep the request short
+const REVIEW_POINTS = 12;  // At most this many grammar points
+
+function reviewEntry(language) {
+  const chosen = shuffled(sentences.filter(function (sentence) { return sentence.language === language; }), true)
+    .slice(0, REVIEW_ENTRIES);
+  if (chosen.length === 0) return null;
+
+  // Words from Word Focus (not the ones marked known), mixed, e.g. "kawa (coffee)"
+  const known = new Set(allKnownWords(language));
+  let words = [];
+  chosen.forEach(function (entry) {
+    const list = entry.words && entry.words.list ? entry.words.list : [];
+    list.forEach(function (word) {
+      if (!known.has((word.base || word.word).toLowerCase())) words.push(word.base + " (" + word.meaning + ")");
+    });
+  });
+  words = shuffled(Array.from(new Set(words)), true).slice(0, REVIEW_WORDS);
+
+  // Grammar points from saved explanations, e.g. "Instrumental after z"
+  let points = [];
+  chosen.forEach(function (entry) {
+    Object.values(entry.explanations || {}).forEach(function (saved) {
+      const data = saved && (saved.data || saved);
+      (data && Array.isArray(data.points) ? data.points : []).forEach(function (point) {
+        if (point && point.title) points.push(point.title);
+      });
+    });
+  });
+  points = shuffled(Array.from(new Set(points)), true).slice(0, REVIEW_POINTS);
+
+  const text = chosen.map(function (entry, index) { return (index + 1) + ". " + entry.text; }).join("\n");
+  return {
+    text: text,
+    language: language,
+    topics: [],
+    reviewPart: "Learner's sentences (" + language + "), from many different entries:\n" + text +
+      (words.length > 0 ? "\nVocabulary the learner is studying from them: " + words.join(", ") : "") +
+      (points.length > 0 ? "\nGrammar points the learner is studying from them: " + points.join("; ") : "") +
+      "\nThis is a mixed review: every question practises a word or a grammar point from the lists above " +
+      "(or from the sentences, if a list is missing), and the questions use DIFFERENT sentences, words and " +
+      "grammar points, so the whole set mixes them together. Write new example sentences; don't just copy " +
+      "the learner's sentences.",
+  };
+}
+
+reviewQuiz.button.addEventListener("click", async function () {
+  if (!myLanguage) {
+    showQuizStatus("Choose a language at the top first.", reviewQuiz);
+    return;
+  }
+  if (!openaiKey) {
+    showQuizStatus("Add your OpenAI API key in Settings → OpenAI first.", reviewQuiz);
+    return;
+  }
+  const entry = reviewEntry(myLanguage);
+  if (!entry) {
+    showQuizStatus("No entries in " + languageLabel(myLanguage) + " yet. Add some in the Sentences tab.", reviewQuiz);
+    return;
+  }
+
+  const level = myLevel || "A2"; // No level picked: a gentle A2
+  reviewQuiz.button.disabled = true;
+  reviewQuiz.list.innerHTML = "";
+  reviewQuiz.list.dataset.language = myLanguage;
+  showQuizStatus("Mixing " + level + " questions from your " + languageLabel(myLanguage) + " entries…", reviewQuiz);
+  try {
+    const questions = await makeQuestionSet(entry, level, practiceTarget);
+    if (questions.length === 0) {
+      showQuizStatus("GPT's questions couldn't be used. Please try again.", reviewQuiz);
+    } else {
+      showQuizStatus(level + " · " + targetWords(practiceTarget).status + " · mixed review", reviewQuiz);
+      showQuestions(questions, reviewQuiz);
+    }
+  } catch (error) {
+    showQuizStatus(error.message, reviewQuiz);
+  }
+  reviewQuiz.button.disabled = false;
 });
 
 
