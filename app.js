@@ -1219,7 +1219,8 @@ function updateLanguageLists() {
 
 
 // ===== Language level (CEFR) =====
-// Pick your level (A1 = beginner ... C2 = near-native).
+// Pick your level (A1 = beginner ... C2 = near-native). There is a picker in
+// Practice and one in Review; both change the same level and light up together.
 const levelButtons = document.querySelectorAll(".level");
 const LEVEL_KEY = "myLevel";
 
@@ -5017,10 +5018,16 @@ function questionRule(type, words, genders, target, guideLanguage) {
     return "type \"form\": a short sentence with one " + words.one + " replaced by ___ and its base form in brackets " +
       "after the gap, e.g. \"Idę do ___ (bankomat).\"; 3 options (4 for B1 and above) that are different forms of " +
       "that word; answer_index is the correct one. Put the sentence with the gap in question and leave passage \"\"; " +
-      "never write the completed sentence anywhere. If another option would also be correct in the gap with the " +
-      "other number (singular instead of plural, or plural instead of singular), list it in also_correct with a " +
-      "short explanation that names the number, e.g. \"Singular: ...\"; also start the main explanation with its " +
-      "number then, e.g. \"Plural: ...\".";
+      "never write the completed sentence anywhere. Almost always there is exactly ONE right option and " +
+      "also_correct is []. Only list another option in also_correct when it is the SAME case in the other number " +
+      "(singular instead of plural, or plural instead of singular) AND the whole sentence, with nothing else " +
+      "changed, is fully grammatical and natural with it: the words around the gap must agree with it (e.g. " +
+      "\"w jednej ___\" or \"jest\" force singular, \"sześć\" or \"są\" force plural) and the word that governs the " +
+      "gap must take that case (e.g. pomagać takes the dative, so nominative \"dzieci\" is wrong). A different case " +
+      "is never also correct. For each one, write the filled-in sentence in filled_sentence, check it, and set " +
+      "fits true only if it is really correct; if you would explain why it is wrong, leave it out. Only when " +
+      "also_correct is not empty, give it a short explanation that names the number, e.g. \"Singular: ...\", and " +
+      "start the main explanation with its number, e.g. \"Plural: ...\".";
   }
   if (type === "order") {
     return "type \"order\": answer_sentence is one short correct sentence (4-8 words) using words from the sentence. " +
@@ -5130,9 +5137,12 @@ async function askForQuestions(entry, level, target, plan) {
                       type: "object",
                       properties: {
                         option_index: { type: "integer" },
+                        // Writing the sentence out first makes GPT check it before it decides (never shown)
+                        filled_sentence: { type: "string", description: "The question's sentence with this option in the gap." },
+                        fits: { type: "boolean", description: "true only if filled_sentence is fully correct, with nothing else changed." },
                         explanation: { type: "string", description: "Written in " + guideLanguage + ", starting with the number, e.g. \"Singular: ...\"." },
                       },
-                      required: ["option_index", "explanation"],
+                      required: ["option_index", "filled_sentence", "fits", "explanation"],
                       additionalProperties: false,
                     },
                   },
@@ -5178,8 +5188,11 @@ async function askForQuestions(entry, level, target, plan) {
       question.glossary = []; // Word help is only for A1-B1
     }
     // Only form questions can have a second right answer (singular / plural), and only a real, different option
+    // that GPT checked and found correct (fits). An explanation saying it's wrong means GPT got it mixed up.
     question.also_correct = (question.type === "form" ? question.also_correct || [] : []).filter(function (item) {
-      return item.option_index >= 0 && item.option_index < question.options.length
+      return item.fits === true
+        && !/\b(not correct|incorrect|wrong|not right|not possible|does not fit|doesn't fit)\b/i.test(item.explanation)
+        && item.option_index >= 0 && item.option_index < question.options.length
         && item.option_index !== question.answer_index;
     });
     if (question.type === "order") {

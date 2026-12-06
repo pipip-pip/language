@@ -80,17 +80,28 @@
       <ul id="entry-list"></ul>
     </section>
 
-    <!-- Smaller tabs inside Study: Practice and Immerse -->
+    <!-- Smaller tabs inside Study, in study order: Immerse, Practice, Review -->
     <nav id="study-nav">
-      <button type="button" class="subtab active" data-subtab="practice-panel">Practice</button>
       <button type="button" class="subtab" data-subtab="immerse-panel">Immerse</button>
+      <button type="button" class="subtab active" data-subtab="practice-panel">Practice</button>
       <button type="button" class="subtab" data-subtab="review-panel">Review</button>
     </nav>
 
     <!-- Review: questions mixing the words and grammar of all your entries in this language -->
     <section class="box" id="review-panel" hidden>
       <h2>Review</h2>
-      <p class="hint">Questions on the words and grammar of all your entries in this language, mixed together. Uses the level and focus chosen in Practice. Entries opened in Word Focus or Explain give the best questions.</p>
+      <p class="hint">Mixed questions from all your entries in this language.</p>
+      <!-- The same level as Practice: both pickers change one shared level -->
+      <h3>How Deep Today?</h3>
+      <div class="level-picker">
+        <button class="level" data-level="A1">A1</button>
+        <button class="level" data-level="A2">A2</button>
+        <button class="level" data-level="B1">B1</button>
+        <button class="level" data-level="B2">B2</button>
+        <button class="level" data-level="C1">C1</button>
+        <button class="level" data-level="C2">C2</button>
+      </div>
+
       <button type="button" id="make-review">Mix it up</button>
       <div class="panel-scroll">
       <p id="review-status" class="hint status-line" hidden></p>
@@ -103,7 +114,7 @@
 
       <!-- Your language level (CEFR) -->
       <h3>How Deep Today?</h3>
-      <div id="level-picker">
+      <div class="level-picker">
         <button class="level" data-level="A1">A1</button>
         <button class="level" data-level="A2">A2</button>
         <button class="level" data-level="B1">B1</button>

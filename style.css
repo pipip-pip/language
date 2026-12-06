@@ -753,7 +753,7 @@ html[data-theme="matcha"]::after {
 /* Chosen chips and levels: the same iron specks over their colour
    (the level picker's id makes this stronger than the level colour rules further down) */
 [data-theme="matcha"] .filter-button.selected,
-[data-theme="matcha"] #level-picker .level.selected {
+[data-theme="matcha"] .level-picker .level.selected {
   background-image: var(--iron-specks);
   background-size: 46px 38px;
 }
@@ -3588,7 +3588,7 @@ button[class=""]:focus-visible::after {
 }
 
 /* ===== Language level (CEFR) ===== */
-#level-picker {
+.level-picker {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -4037,6 +4037,12 @@ button[aria-disabled="true"] {
 /* The colour key above the sentence: hidden in every theme (no space is left behind) */
 .gender-legend {
   display: none;
+}
+
+/* Review: "Mix it up" has no heading above it, so it gets the same 18px gap a heading
+   gives "Let's go" in Practice */
+#make-review {
+  margin-top: 18px;
 }
 
 /* ===== Practice: target (Noun / Verb / Adjective) ===== */
