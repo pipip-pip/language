@@ -160,7 +160,7 @@
   --line: rgba(230, 236, 238, 0.15);
   --input-bg: rgba(18, 11, 6, 0.55);
   --input-border: rgba(230, 236, 238, 0.22);
-  --selected-bg: rgba(235, 221, 197, 0.08);
+  --selected-bg: rgba(235, 221, 197, 0.18);
   --bubble: #2A1B10;
   --bubble-text: #ECE6DC;
   /* Chosen levels go from milk to latte to caramel, always with espresso letters */
@@ -446,7 +446,7 @@
   --line: rgba(232, 226, 210, 0.1);
   --input-bg: #2E2D28;      /* Raised surfaces (boxes you type in, quiz and word cards): a little lighter */
   --input-border: rgba(232, 226, 210, 0.16);
-  --selected-bg: rgba(143, 163, 90, 0.08);
+  --selected-bg: rgba(143, 163, 90, 0.2);
   --bubble: #262521;
   --bubble-text: #E6E1D3;
   /* Chosen levels: foam, matcha and deep tea */
@@ -803,10 +803,9 @@ html[data-theme="matcha"]::after {
   mask-image: linear-gradient(90deg, #000 45%, transparent);
 }
 
-/* The selected entry: a matcha edge, and a 2px matcha line on the left (drawn inside, so no size change) */
+/* The selected entry: a matcha edge */
 [data-theme="matcha"] #entry-list li.selected {
   border-color: #8FA35A;
-  box-shadow: inset 2px 0 0 #8FA35A;
 }
 
 /* Example text in empty boxes: clay, dimmer than typed text but still 5.3:1 */
@@ -951,7 +950,7 @@ html[data-theme="matcha"]::after {
   --line: rgba(246, 236, 225, 0.16);
   --input-bg: #6F4931;      /* Raised surfaces (boxes you type in, quiz and word cards): a little lighter */
   --input-border: rgba(246, 236, 225, 0.22);
-  --selected-bg: rgba(235, 193, 180, 0.07);
+  --selected-bg: rgba(235, 193, 180, 0.16);
   --bubble: #5A3A25;
   --bubble-text: #F5EADB;
   /* The chosen level is butter cream with deep brown letters, like the other chosen chips */
@@ -1042,7 +1041,9 @@ html[data-theme="matcha"]::after {
   background: linear-gradient(var(--soft), var(--soft)), var(--input-bg);
 }
 
-[data-theme="riviera"] #entry-list li.selected {
+/* (:hover is listed too, or the hover colour would hide the highlight right after a click) */
+[data-theme="riviera"] #entry-list li.selected:not(.entry-back),
+[data-theme="riviera"] #entry-list li.selected:not(.entry-back):hover {
   background: linear-gradient(var(--selected-bg), var(--selected-bg)), var(--input-bg);
 }
 
@@ -1435,7 +1436,7 @@ html[data-theme="riviera"]::after {
   --line: rgba(252, 239, 240, 0.16);
   --input-bg: #7A5463;      /* Inner surfaces: entries, text boxes, quiz and word cards */
   --input-border: rgba(252, 239, 240, 0.22);
-  --selected-bg: rgba(240, 178, 172, 0.06);
+  --selected-bg: rgba(240, 178, 172, 0.18);
   --bubble: #5A3C49;
   --bubble-text: #FCEFF0;
   /* Chosen levels: blush, rose peach and soft gold, always with dark rose letters */
@@ -2054,7 +2055,7 @@ html[data-theme="rosewater"]::after {
   --line: rgba(215, 211, 218, 0.18);
   --input-bg: #2A1622;   /* Inner surfaces: entries, quiz and word cards */
   --input-border: rgba(215, 211, 218, 0.2);
-  --selected-bg: rgba(233, 161, 194, 0.12);
+  --selected-bg: rgba(233, 161, 194, 0.22);
   --bubble: #2A1622;
   --bubble-text: #F6E8EF;
   --level-a: #E9A1C2;  --level-a-text: #2A0F1C;
@@ -3630,10 +3631,19 @@ button[class=""]:focus-visible::after {
   background: var(--soft);
 }
 
-/* The selected entry (or the audio group it's in) */
+/* The selected entry (or the audio group it's in): a tint, and a thick line on the left
+   so it stands out in every theme (drawn inside, so nothing changes size) */
 #entry-list li.selected {
   border-color: var(--accent-ink);
   background: var(--selected-bg);
+  box-shadow: inset 4px 0 0 var(--accent-ink);
+}
+
+/* The small grey text gets the normal colour there, so it stays readable on the tint */
+#entry-list li.selected .entry-label,
+#entry-list li.selected .entry-group-count,
+#learning-list li.selected .learning-folder {
+  color: var(--text);
 }
 
 /* An audio group: its name on the left, "3 entries ›" on the right */
@@ -4768,6 +4778,7 @@ button[aria-disabled="true"] {
 #learning-list li.selected {
   border-color: var(--accent-ink);
   background: var(--selected-bg);
+  box-shadow: inset 4px 0 0 var(--accent-ink);
 }
 .learning-number {
   flex: none;
