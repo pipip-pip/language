@@ -511,6 +511,24 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
   const choice = document.createElement("select");
   label.append(choice);
 
+  // Uploading is its own clear button, not only an option hidden in the list
+  const uploadButton = makeButton("＋ Upload audio file", "small-button audio-upload-button", function () {
+    fileBox.click();
+  });
+  const chooseRow = document.createElement("div");
+  chooseRow.className = "audio-choose-row";
+  chooseRow.append(label, uploadButton);
+
+  // After an upload: says the file is already saved, so no other button is needed for it
+  const uploadMessage = document.createElement("p");
+  uploadMessage.className = "hint audio-upload-message";
+  uploadMessage.setAttribute("role", "status");
+  uploadMessage.hidden = true;
+  function showUploadMessage(text) {
+    uploadMessage.textContent = text || "";
+    uploadMessage.hidden = !text;
+  }
+
   // Hidden: opened when "Upload a new file…" is chosen
   const fileBox = document.createElement("input");
   fileBox.type = "file";
@@ -694,7 +712,7 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
 
   part.append(player, clock, times, whole, checks);
 
-  picker.append(label, fileBox, part);
+  picker.append(chooseRow, uploadMessage, fileBox, part);
 
   let selected = current.audioId && audioFileName(current.audioId) ? current.audioId : "";
   let playerUrl = null;
@@ -754,6 +772,7 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
       return;
     }
     selected = choice.value;
+    showUploadMessage("");
     loadPlayer();
 
     // A saved file with a source: fill the form's Source box with it
@@ -768,23 +787,28 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
     const file = fileBox.files[0];
     fileBox.value = "";
     if (!file) return;
-    // A link typed in the Source box becomes the new file's source.
-    // A link that came from another saved file belongs to that file, so it's cleared instead.
+    // A source typed in the Source box (a link or plain text) becomes the new file's source.
+    // A source that came from another saved file belongs to that file, so it's cleared instead.
     let source = "";
-    if (sourceBox.value.trim() === filledSource) {
+    if (filledSource !== null && sourceBox.value.trim() === filledSource) {
       sourceBox.value = "";
-    } else if (webAddress(sourceBox.value)) {
+    } else {
       source = sourceBox.value.trim();
     }
     filledSource = null;
     // Saved straight away, labelled with the form's language.
-    // Without a link, the source is added when the sentence is added, or in the Audio tab → Edit.
+    // Without a source, it's added when the sentence is added, or in the Audio tab → Edit.
+    showUploadMessage("Uploading “" + file.name + "”…");
     const id = await addToAudioLibrary(file, languageSelect.value, source);
     if (id) {
       selected = id;
       refreshAudioPickers(); // The new file appears in every picker's list
       showAudioLibrary(); // And in the Audio tab
       loadPlayer();
+      showUploadMessage("✓ “" + audioFileName(id) + "” is uploaded and saved in the Audio tab. " +
+        "Now mark the part this sentence is in with Start and End below.");
+    } else {
+      showUploadMessage("Couldn't save “" + file.name + "”. The storage may be full.");
     }
   });
 
@@ -803,6 +827,7 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
     reset: function () {
       selected = "";
       filledSource = null;
+      showUploadMessage("");
       startTime.clear();
       endTime.clear();
       choice.value = "";
@@ -833,12 +858,13 @@ function refreshAudioPickers() {
   if (editAudioPicker) editAudioPicker.refresh();
 }
 
-// A sentence saved with a link in Source and an audio file that has no source yet
-// (e.g. a new upload, with the link typed afterwards): the file gets that link too
+// A sentence saved with a Source (a link or plain text) and an audio file that has no source yet
+// (e.g. a new upload, with the source typed afterwards): the file gets that source too
 function giveAudioTheLink(sentence) {
   const item = audioLibrary.find(function (entry) { return entry.id === sentence.audioId; });
-  if (item && !item.source && webAddress(sentence.source)) {
-    item.source = sentence.source;
+  const source = (sentence.source || "").trim();
+  if (item && !item.source && source) {
+    item.source = source;
     saveAudioLibrary();
     refreshAudioPickers();
   }
@@ -1268,6 +1294,7 @@ showPracticeTarget();
 
 // ===== Sentences =====
 const sentenceForm = document.getElementById("sentence-form");
+const addMessage = document.getElementById("add-message");
 const sentenceInput = document.getElementById("sentence-input");
 const sentenceList = document.getElementById("sentence-list");
 const noSentences = document.getElementById("no-sentences");
@@ -1307,6 +1334,8 @@ function tidyWhenPasted(box, oneLine) {
 }
 
 tidyWhenPasted(sentenceInput, false);
+// Typing a sentence hides the "Write a sentence first" message
+sentenceInput.addEventListener("input", function () { addMessage.hidden = true; });
 
 // Today's date, saved with each new sentence: "2026-10-27"
 function todayForDateBox() {
@@ -1893,8 +1922,15 @@ sentenceForm.addEventListener("submit", async function (event) {
   const newSentences = text === "" ? [] : [text];
 
   if (newSentences.length === 0) {
+    // Nothing to add: say so, instead of doing nothing (an uploaded file is already saved)
+    addMessage.textContent = addAudioPicker.value().audioId
+      ? "Write the sentence that goes with this audio first. (The audio file is already saved in the Audio tab.)"
+      : "Write a sentence first.";
+    addMessage.hidden = false;
+    sentenceInput.focus();
     return;
   }
+  addMessage.hidden = true;
 
   // Every line gets the same language and source, and today's date
   const language = sentenceLanguage.value;

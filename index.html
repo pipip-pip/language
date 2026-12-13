@@ -250,7 +250,11 @@
         <div id="add-audio"></div>
         <!-- No date box: today's date is saved with each sentence automatically -->
 
-        <button type="submit">Add</button>
+        <!-- Adds the sentence (with its source and audio part). Uploading audio doesn't need it:
+             files are saved to the Audio tab as soon as they're chosen -->
+        <button type="submit">Add sentence</button>
+        <!-- Says what's missing when Add sentence is pressed with an empty box -->
+        <p id="add-message" class="hint status-line" role="status" hidden></p>
         <!-- Shows "Finding topics…" etc. while the AI model works -->
         <p id="topic-status" class="hint status-line" hidden></p>
       </form>
