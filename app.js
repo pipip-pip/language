@@ -3438,9 +3438,16 @@ applyTheme(myTheme);
 // Buttons, tabs and boxes keep their size, so the layout doesn't move.
 // Like the theme, it stays with this device (a phone may want bigger text than a computer),
 // so it isn't part of the backup. The <head> script in index.html puts it on before the page shows.
-const TEXT_SIZES = [0.9, 1, 1.15, 1.3, 1.5];
-let textScale = Number(loadSaved("textScale", 1));
-if (!TEXT_SIZES.includes(textScale)) textScale = 1;
+// Steps far enough apart that each one looks clearly different
+const TEXT_SIZES = [0.7, 0.85, 1, 1.25, 1.5];
+let textScale = Number(loadSaved("textScale", 1)) || 1;
+// A size from an older list (e.g. 1.15) moves to the nearest size in this list
+if (!TEXT_SIZES.includes(textScale)) {
+  textScale = TEXT_SIZES.reduce(function (best, size) {
+    return Math.abs(size - textScale) < Math.abs(best - textScale) ? size : best;
+  });
+  save("textScale", textScale, true);
+}
 const textSizeOptions = document.getElementById("text-size-options");
 
 // One example sentence per language, with its special letters, so you can check they're readable
