@@ -1167,6 +1167,7 @@ function fillLanguageMenu() {
     resetAddFormLanguage(); // New sentences start in this language too
     refreshAudioPickers(); // So the Audio list shows this language's files
     showEntries(); // Study only shows entries in this language
+    showTextSizeExample(); // The Settings example follows the language too
   });
 }
 
@@ -3429,6 +3430,59 @@ THEMES.forEach(function (theme) {
 });
 
 applyTheme(myTheme);
+
+
+// ===== Settings: text size =====
+// Makes the reading text (sentences, passages, questions, word cards, explanations) bigger or
+// smaller. style.css multiplies every reading size by --text-scale, so 1.3 means 130%.
+// Buttons, tabs and boxes keep their size, so the layout doesn't move.
+// Like the theme, it stays with this device (a phone may want bigger text than a computer),
+// so it isn't part of the backup. The <head> script in index.html puts it on before the page shows.
+const TEXT_SIZES = [0.9, 1, 1.15, 1.3, 1.5];
+let textScale = Number(loadSaved("textScale", 1));
+if (!TEXT_SIZES.includes(textScale)) textScale = 1;
+const textSizeOptions = document.getElementById("text-size-options");
+
+// One example sentence per language, with its special letters, so you can check they're readable
+const TEXT_SIZE_EXAMPLES = {
+  English: "I usually read a few pages before going to sleep.",
+  French: "Où est la boulangerie près de la gare ? Je voudrais un croissant.",
+  German: "Größere Buchstaben sind für die Augen viel angenehmer.",
+  Polish: "Zażółć gęślą jaźń, a potem przeczytaj to zdanie jeszcze raz.",
+  Turkish: "Bugün çok güzel bir gün, ağaçların altında kitap okuyorum.",
+};
+
+// The example under the buttons: a sentence in the language you're learning (English if none)
+function showTextSizeExample() {
+  const example = TEXT_SIZE_EXAMPLES[myLanguage] || TEXT_SIZE_EXAMPLES.English;
+  document.getElementById("text-size-example").textContent = example;
+  document.getElementById("text-size-example-small").textContent =
+    "This is how sentences look in your lists and questions.";
+}
+
+// Put the size on the whole page and mark its button as chosen
+function applyTextScale() {
+  document.documentElement.style.setProperty("--text-scale", textScale);
+  textSizeOptions.querySelectorAll("button").forEach(function (button) {
+    const chosen = Number(button.dataset.scale) === textScale;
+    button.classList.toggle("selected", chosen);
+    button.setAttribute("aria-pressed", chosen);
+  });
+}
+
+TEXT_SIZES.forEach(function (scale) {
+  const button = makeButton(Math.round(scale * 100) + "%", "filter-button", function () {
+    textScale = scale;
+    save("textScale", textScale);
+    applyTextScale();
+    showTextToggles(); // Bigger text can cut off more sentences, so check "Show all" again
+  });
+  button.dataset.scale = scale;
+  button.setAttribute("aria-label", "Text size " + Math.round(scale * 100) + "%");
+  textSizeOptions.append(button);
+});
+applyTextScale();
+showTextSizeExample();
 
 
 // ===== Audio tab: audio files =====

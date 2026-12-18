@@ -26,6 +26,15 @@
     } catch (error) {
       // No saved theme: Honey Coconut Hour stays on
     }
+    // The saved text size too, so the sentences don't jump to a new size after loading
+    try {
+      const savedScale = JSON.parse(localStorage.getItem("textScale"));
+      if (typeof savedScale === "number" && savedScale >= 0.8 && savedScale <= 1.6) {
+        document.documentElement.style.setProperty("--text-scale", savedScale);
+      }
+    } catch (error) {
+      // No saved size: normal size
+    }
   </script>
 </head>
 <body>
@@ -280,6 +289,20 @@
       <p class="hint">Pick a look for the whole app.</p>
       <!-- Filled with one card per theme (see THEMES in app.js) -->
       <div id="theme-options"></div>
+    </section>
+
+    <!-- Text size: makes the sentences and other reading text bigger or smaller -->
+    <section class="box">
+      <h2>Text size</h2>
+      <p class="hint">Make the sentences, passages, questions and word cards bigger or smaller. Buttons and menus stay the same size.</p>
+      <!-- Filled with one button per size (see TEXT_SIZES in app.js) -->
+      <div id="text-size-options" role="group" aria-label="Text size"></div>
+      <!-- An example that shows the chosen size straight away -->
+      <div class="text-size-preview" aria-live="polite">
+        <p class="text-size-preview-label">Example</p>
+        <p id="text-size-example" class="text-size-example"></p>
+        <p id="text-size-example-small" class="text-size-example-small"></p>
+      </div>
     </section>
 
     <section class="box">

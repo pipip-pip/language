@@ -91,6 +91,9 @@
   --chip-padding: 6px 12px;      /* Chips (filters, Pure Text…) and levels */
   --theme-button-padding: 0 6px;      /* The theme buttons in Settings (their height is fixed) */
   --theme-card-height: 50px;          /* Every theme button is exactly this tall */
+  /* Text size from Settings: every reading-text size is multiplied by this (1 = normal, 1.3 = 130%).
+     app.js puts the chosen value on <html>. Only the reading text grows; buttons, tabs and boxes stay put. */
+  --text-scale: 1;
 }
 
 /* Cold Brew Coffee: a close-up of iced coffee. Translucent caramel-amber coffee with darker
@@ -1502,22 +1505,26 @@ html[data-theme="riviera"]::after {
 [data-theme="rosewater"] .quiz-result,
 [data-theme="rosewater"] .word-written,
 [data-theme="rosewater"] .word-base,
+[data-theme="rosewater"] .text-size-example,
+[data-theme="rosewater"] .text-size-example-small,
 [data-theme="rosewater"] .entry-group-title,
 [data-theme="rosewater"] .entry-group-name,
 [data-theme="rosewater"] .audio-file-name,
 [data-theme="rosewater"] .quiz-option {
   line-height: 1.65;
 }
-[data-theme="rosewater"] .immerse-sentence:not(.hint) { font-size: 26px; font-weight: 600; }
-[data-theme="rosewater"] .quiz-passage { font-size: 20.5px; }
-[data-theme="rosewater"] .word-written { font-size: 18.5px; }
+[data-theme="rosewater"] .immerse-sentence:not(.hint),
+[data-theme="rosewater"] .text-size-example { font-size: calc(26px * var(--text-scale)); font-weight: 600; }
+[data-theme="rosewater"] .quiz-passage { font-size: calc(20.5px * var(--text-scale)); }
+[data-theme="rosewater"] .word-written { font-size: calc(18.5px * var(--text-scale)); }
 [data-theme="rosewater"] .sentence-text,
 [data-theme="rosewater"] .entry-text,
 [data-theme="rosewater"] .quiz-question,
-[data-theme="rosewater"] .word-base { font-size: 17.25px; }
+[data-theme="rosewater"] .word-base,
+[data-theme="rosewater"] .text-size-example-small { font-size: calc(17.25px * var(--text-scale)); }
 [data-theme="rosewater"] .entry-group-title,
 [data-theme="rosewater"] .quiz-option { font-size: 16.25px; }
-[data-theme="rosewater"] .quiz-result { font-size: 15px; }
+[data-theme="rosewater"] .quiz-result { font-size: calc(15px * var(--text-scale)); }
 
 /* Tabs and small labels in small capitals, spaced out a little (font only, the size stays) */
 [data-theme="rosewater"] .tab,
@@ -2100,7 +2107,9 @@ html[data-theme="rosewater"]::after {
 [data-theme="cosmopolitan"] .quiz-question,
 [data-theme="cosmopolitan"] .quiz-result,
 [data-theme="cosmopolitan"] .word-written,
-[data-theme="cosmopolitan"] .word-base {
+[data-theme="cosmopolitan"] .word-base,
+[data-theme="cosmopolitan"] .text-size-example,
+[data-theme="cosmopolitan"] .text-size-example-small {
   line-height: 1.65;
 }
 
@@ -2840,10 +2849,25 @@ h3,
 .explain-word,
 .explain-base,
 .explain-example,
+.text-size-example,
+.text-size-example-small,
 .type-reading {
   font-family: var(--font-reading);
   font-weight: var(--reading-weight);
   line-height: 1.7;
+}
+
+/* Reading text that has no size of its own (it used the page's 16px) follows the Text size
+   setting too. Rules further down that give a size (e.g. .quiz-passage) multiply by it as well. */
+.sentence-text,
+.entry-text,
+.learning-text,
+.quiz-question,
+.word-base,
+.explain-word,
+.explain-base,
+.text-size-example-small {
+  font-size: calc(16px * var(--text-scale));
 }
 
 /* The selected entry, and the word on each word card, a little stronger */
@@ -3185,6 +3209,43 @@ button[class=""]:focus-visible::after {
 
 #language-options label {
   cursor: pointer;
+}
+
+/* ===== Settings: Text size ===== */
+/* The size buttons: a row of chips, like the filters */
+#text-size-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* The example under the buttons: a small framed "page" showing reading text at the chosen size */
+.text-size-preview {
+  margin-top: 12px;
+  padding: 12px 16px;
+  background: var(--input-bg);
+  border: var(--border-width) solid var(--input-border);
+  border-radius: var(--radius-small);
+}
+
+.text-size-preview-label {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* Big like the sentence in Immerse, then normal like the sentence lists */
+.text-size-example {
+  margin: 0;
+  font-size: calc(24px * var(--text-scale));
+  unicode-bidi: plaintext;
+  text-align: start;
+}
+
+.text-size-example-small {
+  margin: 8px 0 0;
+  unicode-bidi: plaintext;
+  text-align: start;
 }
 
 /* The "Add languages in Settings" item in the 🌐 list */
@@ -3806,7 +3867,7 @@ button[aria-disabled="true"] {
 
 /* The selected entry, big and easy to read */
 .immerse-sentence {
-  font-size: 24px;
+  font-size: calc(24px * var(--text-scale));
   margin: 0;
 }
 
@@ -3884,7 +3945,7 @@ button[aria-disabled="true"] {
 }
 
 .word-written {
-  font-size: 17px;
+  font-size: calc(17px * var(--text-scale));
   overflow-wrap: anywhere;
 }
 
@@ -4593,7 +4654,7 @@ button[aria-disabled="true"] {
 /* The short reading text, in the bigger sentence font */
 .quiz-passage {
   margin: 0 0 6px;
-  font-size: 19px;
+  font-size: calc(19px * var(--text-scale));
 }
 
 .quiz-question {
@@ -4660,7 +4721,7 @@ button[aria-disabled="true"] {
   margin: 8px 0 0;
   padding-left: 8px;
   border-left: 4px solid;
-  font-size: 14px;
+  font-size: calc(14px * var(--text-scale));
   color: var(--text);
 }
 
@@ -4910,7 +4971,7 @@ button[aria-disabled="true"] {
 #explain-close { min-width: 40px; }
 
 #explain-sentence {
-  font-size: 20px;
+  font-size: calc(20px * var(--text-scale));
   margin: 12px 0;
   unicode-bidi: plaintext;
   text-align: start;
@@ -4966,7 +5027,7 @@ button[aria-disabled="true"] {
 .explain-example,
 .explain-word,
 .explain-base { unicode-bidi: plaintext; }
-.explain-example { margin: 0 0 8px; font-size: 18px; }
+.explain-example { margin: 0 0 8px; font-size: calc(18px * var(--text-scale)); }
 
 .explain-answer { margin: 8px 0 0; white-space: pre-wrap; }
 .explain-error { margin: 0 0 8px; }
