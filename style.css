@@ -4345,6 +4345,12 @@ button[aria-disabled="true"] {
   min-height: 44px;
 }
 
+/* "Or add a new audio file": its own row under the saved-audio list.
+   The button keeps its own width instead of stretching across the row. */
+.audio-upload-label {
+  align-items: flex-start;
+}
+
 .audio-upload-message {
   font-size: 14px;
   margin-bottom: 8px;

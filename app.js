@@ -506,18 +506,27 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
   const picker = document.createElement("div");
   picker.className = "audio-picker";
 
+  // Two separate rows, so it's clear they do different things:
+  // 1. pick a file that's already saved (the list), 2. add a new file (the button below it)
   const label = document.createElement("label");
-  label.textContent = "Audio (optional)";
+  label.textContent = "Use a saved audio";
   const choice = document.createElement("select");
   label.append(choice);
+  const chooseRow = document.createElement("div");
+  chooseRow.className = "audio-choose-row";
+  chooseRow.append(label);
 
-  // Uploading is its own clear button, not only an option hidden in the list
+  // Uploading lives only here, on its own row under the list
   const uploadButton = makeButton("＋ Upload audio file", "small-button audio-upload-button", function () {
     fileBox.click();
   });
-  const chooseRow = document.createElement("div");
-  chooseRow.className = "audio-choose-row";
-  chooseRow.append(label, uploadButton);
+  const uploadLabel = document.createElement("label");
+  uploadLabel.className = "audio-upload-label";
+  uploadLabel.textContent = "Or add a new audio file";
+  uploadLabel.append(uploadButton);
+  const uploadRow = document.createElement("div");
+  uploadRow.className = "audio-choose-row audio-upload-row";
+  uploadRow.append(uploadLabel);
 
   // After an upload: says the file is already saved, so no other button is needed for it
   const uploadMessage = document.createElement("p");
@@ -529,7 +538,7 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
     uploadMessage.hidden = !text;
   }
 
-  // Hidden: opened when "Upload a new file…" is chosen
+  // Hidden: opened by the "＋ Upload audio file" button
   const fileBox = document.createElement("input");
   fileBox.type = "file";
   fileBox.accept = "audio/*,.mp3";
@@ -712,7 +721,7 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
 
   part.append(player, clock, times, whole, checks);
 
-  picker.append(chooseRow, uploadMessage, fileBox, part);
+  picker.append(chooseRow, uploadRow, uploadMessage, fileBox, part);
 
   let selected = current.audioId && audioFileName(current.audioId) ? current.audioId : "";
   let playerUrl = null;
@@ -739,8 +748,8 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
     }
   }
 
-  // Fill the list: No audio, the saved files in the form's language, and Upload a new file…
-  // (files with no language label are shown for every language)
+  // Fill the list: No audio, then the saved files in the form's language
+  // (files with no language label are shown for every language). Uploading is the button below.
   function refresh() {
     const language = languageSelect.value;
     const matching = audioLibrary.filter(function (item) {
@@ -758,7 +767,6 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
     matching.forEach(function (item) {
       choice.append(new Option(item.name, item.id));
     });
-    choice.append(new Option("＋ Upload a new file…", "__new__"));
     choice.value = selected;
   }
 
@@ -766,11 +774,6 @@ function makeAudioPicker(current, languageSelect, sourceBox) {
   languageSelect.addEventListener("change", refresh);
 
   choice.addEventListener("change", function () {
-    if (choice.value === "__new__") {
-      choice.value = selected; // Stay on the old choice until a file is picked
-      fileBox.click();
-      return;
-    }
     selected = choice.value;
     showUploadMessage("");
     loadPlayer();
