@@ -4769,8 +4769,17 @@ button[aria-disabled="true"] {
 
 /* ===== Seasons: illustrated story and picture questions =====
    Shared sizes only: themes change the colours through their variables, never the layout */
+/* "Write a story": centred under the choices, like the other Stories buttons, with room around it */
 #make-story {
-  margin-top: 18px; /* The same gap as "Mix it up" under the level buttons */
+  display: block;
+  margin: 22px auto 0;
+}
+
+/* The story and questions start under a thin line, so they never look stuck to the button
+   when they scroll up to it */
+#season-panel .panel-scroll {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
 }
 
 #story-quiz {

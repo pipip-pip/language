@@ -5782,12 +5782,9 @@ function capitalised(word) {
   return word.charAt(0).toUpperCase() + word.slice(1);
 }
 
-// The box title ("Winter Story") and the date line under it
-// (the language is shown on the language button above the box)
+// The box title ("Winter Story"). No date is shown (owner's choice): the season says enough.
 function showSeasonHeader() {
-  const season = seasonToday();
-  document.getElementById("season-title").textContent = capitalised(season) + " Story";
-  document.getElementById("season-date").textContent = dayAndMonth(new Date()) + " · " + season;
+  document.getElementById("season-title").textContent = capitalised(seasonToday()) + " Story";
 }
 
 // Where the picture of one scene is kept, e.g. "story-1734…#pic2"
@@ -6188,8 +6185,7 @@ function showStory(story) {
   const when = document.createElement("p");
   when.className = "hint";
   when.textContent = story.level + " · " + story.season +
-    (STORY_MOODS[story.mood] ? " · " + STORY_MOODS[story.mood].label.toLowerCase() : "") +
-    " · written on " + europeanDate(story.date);
+    (STORY_MOODS[story.mood] ? " · " + STORY_MOODS[story.mood].label.toLowerCase() : "");
   details.append(summary, title, when);
 
   story.scenes.forEach(function (scene, index) {
