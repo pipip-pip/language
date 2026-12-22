@@ -60,6 +60,7 @@
   <!-- ===== Navigation bar: always visible, switches between the pages ===== -->
   <nav id="main-nav">
     <button type="button" class="tab active" data-tab="study-tab">Study</button>
+    <button type="button" class="tab" data-tab="stories-tab">Stories</button>
     <button type="button" class="tab" data-tab="sentences-tab">Sentences</button>
     <button type="button" class="tab" data-tab="audios-tab">Audio</button>
     <button type="button" class="tab" data-tab="settings-tab">Settings</button>
@@ -95,6 +96,7 @@
       <button type="button" class="subtab active" data-subtab="practice-panel">Practice</button>
       <button type="button" class="subtab" data-subtab="review-panel">Review</button>
     </nav>
+
 
     <!-- Review: questions mixing the words and grammar of all your entries in this language -->
     <section class="box" id="review-panel" hidden>
@@ -232,6 +234,42 @@
         <button type="button" id="explain-play" class="filter-button">▶ Play this sentence</button>
         <div id="explain-body" aria-live="polite"></div>
       </section>
+    </section>
+  </main>
+
+  <!-- ===== Stories tab: an illustrated story about today's season and a mood, then picture questions ===== -->
+  <main id="stories-tab" hidden>
+    <!-- The same language button as at the top of Study, in the same place.
+         Both change the one language of the whole app, so they always show the same one. -->
+    <div class="dropdown" id="stories-language-dropdown">
+      <button type="button" class="language-button" id="stories-language-button"><span id="stories-language-name">Choose language</span> ▾</button>
+      <ul class="dropdown-menu" id="stories-language-menu"></ul>
+    </div>
+
+    <!-- Seasons: a short illustrated story about today's season, then picture questions -->
+    <section class="box" id="season-panel">
+      <h2 id="season-title">Season Story</h2>
+      <p id="season-date" class="hint"></p>
+      <p class="hint">A short story at your level, in the mood you choose, with pictures, using words from your entries. Read it, then answer picture questions.</p>
+      <h3>Mood</h3>
+      <div id="story-mood"></div>
+
+      <h3>How Deep Today?</h3>
+      <div class="level-picker">
+        <button class="level" data-level="A1">A1</button>
+        <button class="level" data-level="A2">A2</button>
+        <button class="level" data-level="B1">B1</button>
+        <button class="level" data-level="B2">B2</button>
+        <button class="level" data-level="C1">C1</button>
+        <button class="level" data-level="C2">C2</button>
+      </div>
+
+      <button type="button" id="make-story">Write a story</button>
+      <div class="panel-scroll">
+      <p id="story-status" class="hint status-line" hidden></p>
+      <div id="story-view"></div>
+      <ol id="story-quiz"></ol>
+      </div>
     </section>
   </main>
 

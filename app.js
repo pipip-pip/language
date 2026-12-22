@@ -1143,10 +1143,31 @@ const languageMenu = document.getElementById("language-menu");
 
 const pageTitle = document.getElementById("page-title");
 
-// Fill the language list with the languages ticked in Settings
+// The same button at the top of the Stories tab. It changes the same language as Study's
+// (through chooseMyLanguage), and fillLanguageMenu redraws both, so they always match.
+const storiesLanguageDropdown = document.getElementById("stories-language-dropdown");
+const storiesLanguageButton = document.getElementById("stories-language-button");
+const storiesLanguageName = document.getElementById("stories-language-name");
+const storiesLanguageMenu = document.getElementById("stories-language-menu");
+
+// Choosing a language, from Study or Stories: it changes the whole app
+function chooseMyLanguage(language) {
+  myLanguage = language;
+  saveMyLanguage();
+  fillLanguageMenu();
+  resetAddFormLanguage(); // New sentences start in this language too
+  refreshAudioPickers(); // So the Audio list shows this language's files
+  showEntries(); // Study only shows entries in this language
+  showTextSizeExample(); // The Settings example follows the language too
+  if (window.showStoryForLanguage) window.showStoryForLanguage(); // Stories shows this language's story
+}
+
+// Fill the language lists (Study and Stories) with the languages ticked in Settings
 function fillLanguageMenu() {
   languageName.textContent = myLanguage ? languageLabel(myLanguage) : "Choose language";
   languageButton.setAttribute("aria-label", "Language: " + languageName.textContent);
+  storiesLanguageName.textContent = languageName.textContent;
+  storiesLanguageButton.setAttribute("aria-label", "Language: " + languageName.textContent);
 
   // The big title (and the browser tab's name) show the chosen language
   // The name gets its own span, so a theme can give it a metallic fill without hiding the flag
@@ -1163,18 +1184,12 @@ function fillLanguageMenu() {
   }
   document.title = myLanguage ? languageLabel(myLanguage) : "Video Study";
 
-  fillLanguageItems(languageDropdown, languageMenu, myLanguage, function (language) {
-    myLanguage = language;
-    saveMyLanguage();
-    fillLanguageMenu();
-    resetAddFormLanguage(); // New sentences start in this language too
-    refreshAudioPickers(); // So the Audio list shows this language's files
-    showEntries(); // Study only shows entries in this language
-    showTextSizeExample(); // The Settings example follows the language too
-  });
+  fillLanguageItems(languageDropdown, languageMenu, myLanguage, chooseMyLanguage);
+  fillLanguageItems(storiesLanguageDropdown, storiesLanguageMenu, myLanguage, chooseMyLanguage);
 }
 
 setUpDropdown(languageDropdown, languageButton, languageMenu);
+setUpDropdown(storiesLanguageDropdown, storiesLanguageButton, storiesLanguageMenu);
 
 
 // --- The language button in a sentence form ---
@@ -2673,6 +2688,8 @@ var practiceLanguage = null; // The language that was chosen when they were made
 var practiceRound = 0;
 var reviewRound = 0;
 function clearPracticeIfEntryChanged() {
+  // Seasons shows the story of the chosen language (only once its code below has been read)
+  if (window.showStoryForLanguage) window.showStoryForLanguage();
   // Review questions belong to a language: wipe them when another language is chosen
   const review = document.getElementById("review-list");
   if (review.dataset.language && review.dataset.language !== myLanguage) {
@@ -5616,6 +5633,7 @@ function reviewEntry(language) {
     text: text,
     language: language,
     topics: [],
+    words: words, // Also used by Seasons, to put the learner's own words into the story
     reviewPart: "Learner's sentences (" + language + "), from many different entries:\n" + text +
       (words.length > 0 ? "\nVocabulary the learner is studying from them: " + words.join(", ") : "") +
       (points.length > 0 ? "\nGrammar points the learner is studying from them: " + points.join("; ") : "") +
@@ -5665,6 +5683,883 @@ reviewQuiz.button.addEventListener("click", async function () {
 });
 
 
+// ===== Seasons: an illustrated story about today's season, then picture questions =====
+// GPT writes a short story (4 scenes) set in the season of today's date, at the chosen level,
+// using words from your entries. OpenAI then draws one picture per scene. The questions are
+// all about the pictures: pick the right one, match words to them, true or false, and put
+// them in story order. The last story of each language is saved (seasonStories), and its
+// pictures are kept in the same browser storage as the sound files, so nothing is paid for twice.
+
+// Months 0-11 → season (northern half of the world, like Europe)
+const SEASON_OF_MONTH = ["winter", "winter", "spring", "spring", "spring", "summer",
+  "summer", "summer", "autumn", "autumn", "autumn", "winter"];
+
+// The look of the pictures in each season (the same calm drawing style every time)
+const SEASON_PICTURE_LIGHT = {
+  winter: "a snowy winter day, cool blue light and warm glowing windows",
+  spring: "a fresh spring day, blossoms and soft green light",
+  summer: "a bright summer day, warm sunshine and long soft shadows",
+  autumn: "a golden autumn day, falling leaves and soft amber light",
+};
+
+// The moods to choose from: how the story feels (for GPT) and how the pictures look (for the illustrator)
+const STORY_MOODS = {
+  relaxing: { label: "Relaxing", story: "slow, calm and peaceful; nothing bad happens",
+    picture: "peaceful and quiet, soft gentle light" },
+  cosy: { label: "Cosy", story: "warm and homely, with comfort, good food and kind people",
+    picture: "warm and cosy, glowing indoor light" },
+  eerie: { label: "Eerie", story: "quietly spooky and strange, with odd sounds and shadows, but never violent, " +
+    "gory or truly frightening, and the strangeness is explained or left gently open at the end",
+    picture: "eerie and uncanny, mist, long shadows and dim moody light, never gory or scary-faced" },
+  mysterious: { label: "Mysterious", story: "a small puzzle or secret that is solved at the end",
+    picture: "mysterious, half-hidden details and soft shadows" },
+  funny: { label: "Funny", story: "light and funny, with a silly mix-up and a happy ending",
+    picture: "playful and comic, expressive characters" },
+  adventure: { label: "Adventure", story: "an exciting little adventure or trip with a happy ending",
+    picture: "lively and adventurous, wide open views" },
+  romantic: { label: "Romantic", story: "gentle and romantic, a sweet meeting or date",
+    picture: "soft romantic glow" },
+  nostalgic: { label: "Nostalgic", story: "wistful and nostalgic, remembering the past with a smile",
+    picture: "faded, nostalgic tones like an old photograph" },
+};
+let storyMood = loadSaved("storyMood", "relaxing");
+if (!STORY_MOODS[storyMood]) storyMood = "relaxing";
+
+// The mood chips, made from STORY_MOODS (the same look as Today's focus in Practice)
+const moodPicker = document.getElementById("story-mood");
+Object.keys(STORY_MOODS).forEach(function (mood) {
+  const chip = makeButton(STORY_MOODS[mood].label, "filter-button", function () {
+    storyMood = mood;
+    save("storyMood", storyMood);
+    showStoryMood();
+  });
+  chip.dataset.mood = mood;
+  moodPicker.append(chip);
+});
+
+function showStoryMood() {
+  moodPicker.querySelectorAll(".filter-button").forEach(function (chip) {
+    chip.classList.toggle("selected", chip.dataset.mood === storyMood);
+  });
+}
+showStoryMood();
+
+// The picture models, best value first. Some accounts can't use the newer ones yet
+// (OpenAI asks you to verify your organisation first), so the next one is tried instead.
+const IMAGE_MODELS = ["gpt-image-1-mini", "gpt-image-1", "dall-e-3"];
+let workingImageModel = null; // The first model that worked, so the others aren't tried again
+
+const STORY_SCENES = 4;
+const STORY_FORMAT = 1; // Raise this if the saved story's shape ever changes
+
+const storyButton = document.getElementById("make-story");
+const storyStatus = document.getElementById("story-status");
+const storyView = document.getElementById("story-view");
+const storyQuizList = document.getElementById("story-quiz");
+
+// The questions use the same scoring as Practice and Review (see markAnswer)
+const storyQuiz = { list: storyQuizList, status: storyStatus, button: storyButton, score: null };
+storyQuizList.quizArea = storyQuiz;
+
+// { Polish: { id, language, level, season, date, title, look, scenes, … } }
+let seasonStories = loadSaved("seasonStories", {});
+let storyLanguageShown = null; // The language whose story is on screen
+let storyBeingWritten = null;  // The language a story is being written for (or null)
+
+// Pictures that are ready: picture key → a link the <img> can show, or "failed"
+const storyPictures = new Map();
+
+function seasonToday() {
+  return SEASON_OF_MONTH[new Date().getMonth()];
+}
+
+// "22 December"
+function dayAndMonth(date) {
+  return date.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+}
+
+function capitalised(word) {
+  return word.charAt(0).toUpperCase() + word.slice(1);
+}
+
+// The box title ("Winter Story") and the date line under it
+// (the language is shown on the language button above the box)
+function showSeasonHeader() {
+  const season = seasonToday();
+  document.getElementById("season-title").textContent = capitalised(season) + " Story";
+  document.getElementById("season-date").textContent = dayAndMonth(new Date()) + " · " + season;
+}
+
+// Where the picture of one scene is kept, e.g. "story-1734…#pic2"
+function pictureKey(story, sceneIndex) {
+  return story.id + "#pic" + (sceneIndex + 1);
+}
+
+// ----- Asking GPT for the story -----
+async function askForStory(language, level, mood) {
+  const season = seasonToday();
+  const guideLanguage = IMMERSION_LEVELS.includes(level) ? language : "English";
+  // Words and sentences from the learner's entries (the same mix Review uses), if there are any
+  const ingredients = reviewEntry(language);
+  const ownPart = ingredients
+    ? "Learner's sentences (" + language + "):\n" + ingredients.text +
+      (ingredients.words.length > 0 ? "\nWords the learner is studying: " + ingredients.words.join(", ") : "")
+    : "The learner has no saved sentences yet.";
+  const known = allKnownWords(language).slice(-300);
+  const knownPart = known.length === 0 ? "" :
+    "\nWords the learner already knows (never list these in a glossary): " + known.join(", ");
+  const wordHelpPart = WORD_HELP_LEVELS.includes(level)
+    ? "glossary: the words of this scene's text that a " + level + " learner may not know and that are NOT in the " +
+      "learner's sentences, each with a short simple English meaning (1-3 words). At most 5."
+    : "glossary: always [].";
+
+  const answer = await askOpenai({
+    model: openaiModel,
+    messages: [
+      {
+        role: "system",
+        content:
+          "You write a short illustrated story for a language learner, in " + language + ", at CEFR level " + level +
+          " (A1-A2: very simple present-tense sentences of 5-10 words; B1-B2: richer; C1-C2: natural and advanced). " +
+          "Today is " + dayAndMonth(new Date()) + ", so the story happens in " + season + ": use things people " +
+          "really see, wear, eat and do at this time of year, and any holiday or custom that is near in a country " +
+          "where " + language + " is spoken. The mood of the story: " + STORY_MOODS[mood].story + "; let the " +
+          "words, events and weather carry that mood. Use words from the learner's sentences where they fit naturally, " +
+          "but keep the story simple, warm and natural.\n\n" +
+          "Write exactly " + STORY_SCENES + " scenes that tell one story in order, with one or two main characters. " +
+          "Each scene: text = 1-2 short sentences in " + language + " (2-3 at C1-C2); translation = natural English; " +
+          "picture = an English description for an illustrator of what is VISIBLE (who, where, doing what, the main " +
+          "object), 1-2 sentences, with no text, signs or writing; caption = the same in at most 8 English words; " +
+          "word = one concrete noun in " + language + " (dictionary form) that is clearly the main object of this " +
+          "picture, a different word in every scene, a " + season + " word where possible; word_meaning = its " +
+          "English meaning (1-3 words); " + wordHelpPart + "\n" +
+          "The " + STORY_SCENES + " pictures must look clearly different (another place, action and main object), " +
+          "so a learner can tell them apart at a glance. look = one English sentence describing the main " +
+          "characters' appearance and clothes, so every picture draws them the same way. title = a short title in " +
+          language + ".\n\n" +
+          "picture_questions: exactly 2, about two different scenes. sentence = a NEW sentence in " + language +
+          " (not copied from the story) that describes what is visible in that scene's picture and in no other; " +
+          "translation = English; scene = the scene's number (1-" + STORY_SCENES + "); explanation in " + guideLanguage + ".\n" +
+          "true_false: exactly 2, about the two OTHER scenes. statement = one sentence in " + language + " about the " +
+          "MAIN object or action of that scene's picture. Make one true and one false; a false one swaps the main " +
+          "object or action for something clearly different that is in no picture. translation = English; " +
+          "explanation in " + guideLanguage + ".\n" +
+          "reading: one question in " + guideLanguage + " about what happens in the story (not about the pictures), " +
+          "with 3 options (4 for B1 and above) in " + language + ", answer_index = the correct one, explanation in " +
+          guideLanguage + ". Every question has exactly one correct answer.",
+      },
+      { role: "user", content: ownPart + knownPart },
+    ],
+    response_format: {
+      type: "json_schema",
+      json_schema: {
+        name: "season_story",
+        strict: true,
+        schema: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            look: { type: "string" },
+            scenes: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  text: { type: "string" },
+                  translation: { type: "string" },
+                  picture: { type: "string" },
+                  caption: { type: "string" },
+                  word: { type: "string" },
+                  word_meaning: { type: "string" },
+                  glossary: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: { word: { type: "string" }, meaning: { type: "string" } },
+                      required: ["word", "meaning"],
+                      additionalProperties: false,
+                    },
+                  },
+                },
+                required: ["text", "translation", "picture", "caption", "word", "word_meaning", "glossary"],
+                additionalProperties: false,
+              },
+            },
+            picture_questions: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  sentence: { type: "string" },
+                  translation: { type: "string" },
+                  scene: { type: "integer" },
+                  explanation: { type: "string" },
+                },
+                required: ["sentence", "translation", "scene", "explanation"],
+                additionalProperties: false,
+              },
+            },
+            true_false: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  scene: { type: "integer" },
+                  statement: { type: "string" },
+                  translation: { type: "string" },
+                  is_true: { type: "boolean" },
+                  explanation: { type: "string" },
+                },
+                required: ["scene", "statement", "translation", "is_true", "explanation"],
+                additionalProperties: false,
+              },
+            },
+            reading: {
+              type: "object",
+              properties: {
+                question: { type: "string" },
+                options: { type: "array", items: { type: "string" } },
+                answer_index: { type: "integer" },
+                explanation: { type: "string" },
+              },
+              required: ["question", "options", "answer_index", "explanation"],
+              additionalProperties: false,
+            },
+          },
+          required: ["title", "look", "scenes", "picture_questions", "true_false", "reading"],
+          additionalProperties: false,
+        },
+      },
+    },
+  });
+
+  // Check the story, keeping only the parts that can really be used
+  const story = JSON.parse(answer);
+  story.scenes = story.scenes.filter(function (scene) {
+    return scene.text.trim() && scene.picture.trim();
+  }).slice(0, STORY_SCENES);
+  if (story.scenes.length < 3) throw new Error("GPT's story couldn't be used. Please try again.");
+  if (!WORD_HELP_LEVELS.includes(level)) story.scenes.forEach(function (scene) { scene.glossary = []; });
+  const sceneCount = story.scenes.length;
+  // GPT counts scenes from 1; the app counts from 0
+  const realScene = function (item) {
+    item.scene = item.scene - 1;
+    return item.scene >= 0 && item.scene < sceneCount;
+  };
+  story.picture_questions = story.picture_questions.filter(realScene).slice(0, 2);
+  story.true_false = story.true_false.filter(realScene).slice(0, 2);
+  const reading = story.reading;
+  if (!(reading.options.length >= 2 && reading.answer_index >= 0 && reading.answer_index < reading.options.length)) {
+    story.reading = null;
+  }
+
+  story.id = "story-" + Date.now();
+  story.language = language;
+  story.level = level;
+  story.season = season;
+  story.mood = mood;
+  story.date = todayForDateBox();
+  story.format = STORY_FORMAT;
+  return story;
+}
+
+// ----- Drawing the pictures -----
+
+// Ask one picture model for one picture. Returns the picture as a file (Blob).
+async function askForPicture(model, prompt) {
+  const request = { model: model, prompt: prompt, n: 1, size: "1024x1024" };
+  if (model === "dall-e-3") {
+    request.response_format = "b64_json"; // The picture itself, not a link that expires
+  } else {
+    // Small JPEGs are plenty for a phone screen, and cheaper ("medium" on mini still costs about 1 cent)
+    request.quality = model === "gpt-image-1-mini" ? "medium" : "low";
+    request.output_format = "jpeg";
+    request.output_compression = 80;
+  }
+  let response;
+  try {
+    response = await fetch("https://api.openai.com/v1/images/generations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + openaiKey },
+      body: JSON.stringify(request),
+    });
+  } catch {
+    throw new Error("The picture couldn't be drawn.");
+  }
+  const data = await response.json().catch(function () { return {}; });
+  if (!response.ok) {
+    const error = new Error(data.error && data.error.message ? data.error.message : "The picture couldn't be drawn.");
+    // A wrong key or no credit: another model won't help
+    error.stopTrying = response.status === 401 || response.status === 429;
+    throw error;
+  }
+  const picture = data.data && data.data[0] && data.data[0].b64_json;
+  if (!picture) throw new Error("No picture came back.");
+  const type = model === "dall-e-3" ? "image/png" : "image/jpeg";
+  const blob = await (await fetch("data:" + type + ";base64," + picture)).blob();
+  return smallerPicture(blob);
+}
+
+// Make the picture 768 px wide as a JPEG, so it takes little room in the browser's storage.
+// If the browser can't do that, the picture is kept as it came.
+async function smallerPicture(blob) {
+  try {
+    const image = await createImageBitmap(blob);
+    const size = 768;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = Math.round(size * image.height / image.width);
+    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+    const small = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/jpeg", 0.85); });
+    return small || blob;
+  } catch {
+    return blob;
+  }
+}
+
+// Try the picture models one after another until one works
+async function drawPicture(prompt) {
+  const models = workingImageModel ? [workingImageModel] : IMAGE_MODELS;
+  let lastError = null;
+  for (const model of models) {
+    try {
+      const blob = await askForPicture(model, prompt);
+      workingImageModel = model;
+      return blob;
+    } catch (error) {
+      lastError = error;
+      if (error.stopTrying) break;
+    }
+  }
+  throw lastError;
+}
+
+// What the illustrator is asked for: the same style and characters in every scene, and never any writing
+function picturePrompt(story, scene) {
+  const mood = STORY_MOODS[story.mood] || STORY_MOODS.relaxing;
+  return "A storybook illustration in soft watercolour, muted eye-friendly colours, " +
+    SEASON_PICTURE_LIGHT[story.season] + ". The mood is " + mood.picture + ". " + scene.picture + " " +
+    (story.look ? "The characters: " + story.look + " " : "") +
+    "The main object, " + (scene.word_meaning || "of the scene") + ", is large and easy to see. " +
+    "No text, letters, numbers, signs or writing anywhere in the picture.";
+}
+
+// Show the ready picture (or "couldn't draw it") on every tile of that scene that's on screen
+function refreshPictureTiles(key) {
+  document.querySelectorAll(".story-picture").forEach(function (tile) {
+    if (tile.dataset.key === key) fillPictureTile(tile);
+  });
+}
+
+// Load the saved pictures of a story, and draw the ones that are missing.
+// The first one is drawn alone (to find a model that works), then the rest at the same time.
+async function drawStoryPictures(story) {
+  const missing = [];
+  for (let index = 0; index < story.scenes.length; index++) {
+    const key = pictureKey(story, index);
+    if (storyPictures.has(key) && storyPictures.get(key) !== "failed") continue;
+    const saved = await loadAudioFile(key).catch(function () { return null; });
+    if (saved) {
+      storyPictures.set(key, URL.createObjectURL(saved));
+      refreshPictureTiles(key);
+    } else {
+      missing.push(index);
+    }
+  }
+  if (missing.length === 0) return;
+  if (!openaiKey) {
+    // No key on this device (e.g. after restoring a backup elsewhere): show the descriptions instead
+    missing.forEach(function (index) {
+      storyPictures.set(pictureKey(story, index), "failed");
+      refreshPictureTiles(pictureKey(story, index));
+    });
+    return;
+  }
+
+  let failures = 0;
+  let lastError = null;
+  const drawOne = async function (index) {
+    const key = pictureKey(story, index);
+    storyPictures.delete(key);
+    refreshPictureTiles(key); // "Drawing the picture…"
+    try {
+      const blob = await drawPicture(picturePrompt(story, story.scenes[index]));
+      await storeAudioFile(key, blob).catch(function () { /* No room: it's still shown this time */ });
+      storyPictures.set(key, URL.createObjectURL(blob));
+    } catch (error) {
+      failures++;
+      lastError = error;
+      storyPictures.set(key, "failed");
+    }
+    refreshPictureTiles(key);
+  };
+  await drawOne(missing[0]);
+  await Promise.all(missing.slice(1).map(drawOne));
+
+  if (failures > 0 && story.language === myLanguage) {
+    showQuizStatus((failures === missing.length ? "The pictures couldn't be drawn" : "Some pictures couldn't be drawn") +
+      " (" + (lastError ? lastError.message : "") + "). The questions show a short description instead. " +
+      "If OpenAI says your organisation must be verified, do that at platform.openai.com → Settings → Organization.",
+      storyQuiz);
+    showRedrawButton(story);
+  }
+}
+
+// A picture of one scene: the picture once it's ready, a short description until then.
+// clickable: a button (for the questions) instead of a plain picture.
+function makePictureTile(story, sceneIndex, clickable) {
+  const tile = document.createElement(clickable ? "button" : "div");
+  if (clickable) tile.type = "button";
+  tile.className = "story-picture";
+  tile.dataset.key = pictureKey(story, sceneIndex);
+  tile.dataset.caption = story.scenes[sceneIndex].caption;
+  fillPictureTile(tile);
+  return tile;
+}
+
+function fillPictureTile(tile) {
+  const picture = storyPictures.get(tile.dataset.key);
+  // Keep the number or word placed on the tile (in the order and match questions)
+  const kept = Array.from(tile.querySelectorAll(".story-badge, .story-label"));
+  tile.innerHTML = "";
+  if (picture && picture !== "failed") {
+    const image = document.createElement("img");
+    image.src = picture;
+    image.alt = tile.dataset.caption;
+    tile.append(image);
+  } else {
+    const caption = document.createElement("span");
+    caption.className = "story-picture-caption type-meta";
+    caption.textContent = picture === "failed" ? tile.dataset.caption : "Drawing the picture…";
+    tile.append(caption);
+  }
+  tile.append(...kept);
+}
+
+// "Draw the pictures again", under the status line, after some failed
+function showRedrawButton(story) {
+  if (storyView.querySelector(".story-redraw")) return;
+  const redraw = makeButton("Draw the pictures again", "filter-button story-redraw", function () {
+    redraw.remove();
+    showQuizStatus("Drawing the pictures again…", storyQuiz);
+    drawStoryPictures(story).then(function () {
+      if (!storyView.querySelector(".story-redraw")) showQuizStatus("", storyQuiz);
+    });
+  });
+  storyView.prepend(redraw);
+}
+
+// Read a scene aloud with the device's voice
+function speakStoryText(text, language) {
+  if (!("speechSynthesis" in window)) return;
+  stopAudio();
+  speechSynthesis.cancel();
+  const utterance = new SpeechSynthesisUtterance(text);
+  const languageCode = SPEECH_LANGUAGES[language];
+  if (languageCode) {
+    utterance.lang = languageCode;
+    const voice = voiceFor(languageCode);
+    try {
+      if (voice) utterance.voice = voice;
+    } catch {
+      // The device picks a voice for the language instead
+    }
+  }
+  utterance.rate = 0.9 * audioSpeed;
+  speechSynthesis.speak(utterance);
+}
+
+// ----- Showing the story -----
+function showStory(story) {
+  storyView.innerHTML = "";
+  storyQuizList.innerHTML = "";
+  showQuizStatus("", storyQuiz);
+
+  // The story folds away when the questions start (tap "The story" to read it again)
+  const details = document.createElement("details");
+  details.className = "story-details";
+  details.open = true;
+  const summary = document.createElement("summary");
+  summary.className = "type-ui";
+  summary.textContent = "The story";
+  const title = document.createElement("p");
+  title.className = "story-name type-reading";
+  title.textContent = story.title;
+  const when = document.createElement("p");
+  when.className = "hint";
+  when.textContent = story.level + " · " + story.season +
+    (STORY_MOODS[story.mood] ? " · " + STORY_MOODS[story.mood].label.toLowerCase() : "") +
+    " · written on " + europeanDate(story.date);
+  details.append(summary, title, when);
+
+  story.scenes.forEach(function (scene, index) {
+    const card = document.createElement("div");
+    card.className = "story-scene";
+    const words = document.createElement("div");
+
+    const text = document.createElement("p");
+    text.className = "story-text type-reading";
+    text.textContent = scene.text;
+
+    const english = document.createElement("p");
+    english.className = "story-translation type-meta";
+    english.textContent = scene.translation;
+    english.hidden = true;
+
+    const tools = document.createElement("div");
+    tools.className = "story-tools";
+    tools.append(
+      makeButton("▶ Listen", "filter-button", function () { speakStoryText(scene.text, story.language); }),
+      makeButton("English", "filter-button", function (event) {
+        english.hidden = !english.hidden;
+        event.currentTarget.classList.toggle("selected", !english.hidden);
+      }),
+    );
+    words.append(text, tools, english);
+
+    if (scene.glossary && scene.glossary.length > 0) {
+      const glossary = document.createElement("p");
+      glossary.className = "quiz-glossary";
+      glossary.append("New words: ");
+      scene.glossary.forEach(function (item, number) {
+        if (number > 0) glossary.append(" · ");
+        const word = document.createElement("b");
+        word.textContent = item.word;
+        glossary.append(word, " – " + item.meaning);
+      });
+      words.append(glossary);
+    }
+
+    card.append(makePictureTile(story, index, false), words);
+    details.append(card);
+  });
+
+  // A plain main button (no class), like "Let's go"
+  const startRow = document.createElement("div");
+  startRow.className = "story-start";
+  const start = document.createElement("button");
+  start.type = "button";
+  start.textContent = "Start the questions";
+  start.addEventListener("click", function () {
+    startRow.remove();
+    details.open = false;
+    speechSynthesis.cancel();
+    showStoryQuestions(story);
+    storyQuizList.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  startRow.append(start);
+  details.append(startRow);
+  storyView.append(details);
+
+  drawStoryPictures(story);
+}
+
+// A question card with its number and instruction (the same look as Practice)
+function makeStoryCard(number, instruction) {
+  const card = document.createElement("li");
+  card.className = "quiz-card";
+  const header = document.createElement("div");
+  header.className = "quiz-header";
+  const circle = document.createElement("span");
+  circle.className = "quiz-number";
+  circle.textContent = number;
+  const titles = document.createElement("div");
+  const line = document.createElement("p");
+  line.className = "quiz-instruction";
+  line.textContent = instruction;
+  titles.append(line);
+  header.append(circle, titles);
+  card.append(header);
+  return card;
+}
+
+function storyPassage(card, text) {
+  const passage = document.createElement("p");
+  passage.className = "quiz-passage";
+  passage.textContent = text;
+  card.append(passage);
+}
+
+// Picture pick: read a sentence, tap the picture it describes
+function makePicturePick(card, story, question) {
+  storyPassage(card, question.sentence);
+  const grid = document.createElement("div");
+  grid.className = "story-picture-grid";
+  shuffled(story.scenes.map(function (scene, index) { return index; }), true).forEach(function (index) {
+    const tile = makePictureTile(story, index, true);
+    tile.dataset.scene = index;
+    tile.addEventListener("click", function () {
+      grid.querySelectorAll(".story-picture").forEach(function (other) { other.disabled = true; });
+      const correct = index === question.scene;
+      tile.classList.add(correct ? "right" : "wrong");
+      grid.querySelector('[data-scene="' + question.scene + '"]').classList.add("right");
+      markAnswer(card, correct, question.explanation, question.translation);
+    });
+    grid.append(tile);
+  });
+  card.append(grid);
+}
+
+// True or false: one picture and a sentence about it
+function makeTrueFalse(card, story, question) {
+  const tile = makePictureTile(story, question.scene, false);
+  tile.classList.add("story-picture-single");
+  card.append(tile);
+  storyPassage(card, question.statement);
+  const options = document.createElement("div");
+  options.className = "quiz-options";
+  [true, false].forEach(function (value) {
+    const button = makeButton(value ? "True" : "False", "filter-button quiz-option", function () {
+      options.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
+      const correct = value === question.is_true;
+      button.classList.add(correct ? "right" : "wrong");
+      options.children[question.is_true ? 0 : 1].classList.add("right");
+      markAnswer(card, correct, question.explanation, question.translation);
+    });
+    options.append(button);
+  });
+  card.append(options);
+}
+
+// Match: tap a word, then the picture it belongs to. Tap a picture again to take its word off.
+function makePictureMatch(card, story) {
+  const words = document.createElement("div");
+  words.className = "quiz-options";
+  const grid = document.createElement("div");
+  grid.className = "story-picture-grid";
+  let chosenWord = null; // The word chip waiting for a picture
+
+  const check = makeButton("Check", "", function () {
+    check.disabled = true;
+    card.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
+    let allRight = true;
+    grid.querySelectorAll(".story-picture").forEach(function (tile) {
+      const label = tile.querySelector(".story-label");
+      const right = label.dataset.scene === tile.dataset.scene;
+      if (!right) {
+        allRight = false;
+        label.textContent = story.scenes[tile.dataset.scene].word; // Show the right word
+      }
+      tile.classList.add(right ? "right" : "wrong");
+      label.classList.add(right ? "right" : "wrong");
+    });
+    const pairs = story.scenes.map(function (scene) { return scene.word + " – " + scene.word_meaning; }).join(" · ");
+    markAnswer(card, allRight, pairs, "");
+  });
+  check.disabled = true;
+
+  const updateCheck = function () {
+    check.disabled = grid.querySelectorAll(".story-label").length < story.scenes.length;
+  };
+
+  shuffled(story.scenes.map(function (scene, index) { return index; })).forEach(function (index) {
+    const chip = makeButton(story.scenes[index].word, "filter-button quiz-option", function () {
+      if (chosenWord) chosenWord.classList.remove("selected");
+      chosenWord = chosenWord === chip ? null : chip;
+      if (chosenWord) chip.classList.add("selected");
+    });
+    chip.dataset.scene = index;
+    words.append(chip);
+  });
+
+  shuffled(story.scenes.map(function (scene, index) { return index; }), true).forEach(function (index) {
+    const tile = makePictureTile(story, index, true);
+    tile.dataset.scene = index;
+    tile.addEventListener("click", function () {
+      const placed = tile.querySelector(".story-label");
+      // The word that was on this picture goes back to the words
+      if (placed) {
+        words.querySelector('[data-scene="' + placed.dataset.scene + '"]').hidden = false;
+        placed.remove();
+      }
+      if (chosenWord) {
+        const label = document.createElement("span");
+        label.className = "story-label type-reading";
+        label.textContent = chosenWord.textContent;
+        label.dataset.scene = chosenWord.dataset.scene;
+        tile.append(label);
+        chosenWord.classList.remove("selected");
+        chosenWord.hidden = true;
+        chosenWord = null;
+      }
+      updateCheck();
+    });
+    grid.append(tile);
+  });
+  card.append(words, grid, check);
+}
+
+// Story order: tap the pictures in the order they happened. Tap a numbered picture to undo it.
+function makeStoryOrder(card, story) {
+  const grid = document.createElement("div");
+  grid.className = "story-picture-grid";
+  const tapped = []; // The tiles in the order they were tapped
+
+  const renumber = function () {
+    grid.querySelectorAll(".story-badge").forEach(function (badge) { badge.remove(); });
+    tapped.forEach(function (tile, position) {
+      const badge = document.createElement("span");
+      badge.className = "story-badge";
+      badge.textContent = position + 1;
+      tile.append(badge);
+    });
+    check.disabled = tapped.length < story.scenes.length;
+  };
+
+  const check = makeButton("Check", "", function () {
+    check.disabled = true;
+    grid.querySelectorAll(".story-picture").forEach(function (tile) { tile.disabled = true; });
+    let allRight = true;
+    tapped.forEach(function (tile, position) {
+      const right = Number(tile.dataset.scene) === position;
+      if (!right) allRight = false;
+      const badge = tile.querySelector(".story-badge");
+      badge.textContent = Number(tile.dataset.scene) + 1; // Its real place in the story
+      badge.classList.add(right ? "right" : "wrong");
+      tile.classList.add(right ? "right" : "wrong");
+    });
+    markAnswer(card, allRight, allRight ? "That's the order of the story." :
+      "The numbers now show the real order of the story.", "");
+  });
+  check.disabled = true;
+
+  shuffled(story.scenes.map(function (scene, index) { return index; })).forEach(function (index) {
+    const tile = makePictureTile(story, index, true);
+    tile.dataset.scene = index;
+    tile.addEventListener("click", function () {
+      const place = tapped.indexOf(tile);
+      if (place >= 0) tapped.splice(place, 1);
+      else tapped.push(tile);
+      renumber();
+    });
+    grid.append(tile);
+  });
+  card.append(grid, check);
+}
+
+// The questions, in an order that mixes the kinds: pick, match, true/false, reading, pick, true/false, order
+function showStoryQuestions(story) {
+  storyQuizList.innerHTML = "";
+  const steps = [];
+  const picks = story.picture_questions.slice();
+  const truths = story.true_false.slice();
+  if (picks.length > 0) steps.push(["pick", picks.shift()]);
+  steps.push(["match"]);
+  if (truths.length > 0) steps.push(["truth", truths.shift()]);
+  if (story.reading) steps.push(["reading", story.reading]);
+  if (picks.length > 0) steps.push(["pick", picks.shift()]);
+  if (truths.length > 0) steps.push(["truth", truths.shift()]);
+  steps.push(["order"]);
+
+  storyQuiz.score = { answered: 0, correct: 0, total: steps.length };
+  const instructions = {
+    pick: "Which picture shows this?",
+    match: "Tap a word, then its picture.",
+    truth: "Look at the picture. Is it true?",
+    reading: "Answer about the story.",
+    order: "Tap the pictures in the order they happened.",
+  };
+
+  steps.forEach(function (step, index) {
+    const card = makeStoryCard(index + 1, instructions[step[0]]);
+    storyQuizList.append(card); // First, so markAnswer can find the score through the list
+    if (step[0] === "pick") makePicturePick(card, story, step[1]);
+    if (step[0] === "match") makePictureMatch(card, story);
+    if (step[0] === "truth") makeTrueFalse(card, story, step[1]);
+    if (step[0] === "order") makeStoryOrder(card, story);
+    if (step[0] === "reading") {
+      const reading = step[1];
+      const question = document.createElement("p");
+      question.className = "quiz-question";
+      question.textContent = reading.question;
+      card.append(question);
+      makeChoiceQuestion(card, { type: "reading", options: reading.options, answer_index: reading.answer_index,
+        explanation: reading.explanation, translation: "", also_correct: [] });
+    }
+  });
+
+  // Under the last question: a new story, so there's no need to scroll back up
+  const more = document.createElement("li");
+  more.className = "quiz-more";
+  const moreButton = document.createElement("button");
+  moreButton.type = "button";
+  moreButton.textContent = "Write a new story";
+  moreButton.addEventListener("click", function () {
+    storyButton.click();
+    storyStatus.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  more.append(moreButton);
+  storyQuizList.append(more);
+}
+
+// Show the saved story of the chosen language (or nothing), when the language changes
+function showStoryForLanguage() {
+  showSeasonHeader(); // It names the language
+  if (storyLanguageShown === myLanguage) return;
+  storyLanguageShown = myLanguage;
+  storyView.innerHTML = "";
+  storyQuizList.innerHTML = "";
+  showQuizStatus(storyBeingWritten && storyBeingWritten !== myLanguage
+    ? "Still writing the " + languageLabel(storyBeingWritten) + " story…" : "", storyQuiz);
+  storyButton.disabled = Boolean(storyBeingWritten);
+  const story = seasonStories[myLanguage];
+  if (story && story.format === STORY_FORMAT) showStory(story);
+}
+// Language changes are noticed in clearPracticeIfEntryChanged, which can run before this part is read
+window.showStoryForLanguage = showStoryForLanguage;
+
+storyButton.addEventListener("click", async function () {
+  if (!myLanguage) {
+    showQuizStatus("Choose a language at the top first.", storyQuiz);
+    return;
+  }
+  if (!openaiKey) {
+    showQuizStatus("Add your OpenAI API key in Settings → OpenAI first.", storyQuiz);
+    return;
+  }
+  const language = myLanguage;
+  const level = myLevel || "A2"; // No level picked: a gentle A2
+  storyButton.disabled = true;
+  storyBeingWritten = language;
+  storyView.innerHTML = "";
+  storyQuizList.innerHTML = "";
+  const mood = storyMood;
+  showQuizStatus("Writing " + (/^[aeiou]/i.test(STORY_MOODS[mood].label) ? "an " : "a ") +
+    STORY_MOODS[mood].label.toLowerCase() + " " + level + " " + seasonToday() + " story…", storyQuiz);
+  try {
+    const story = await askForStory(language, level, mood);
+    // The old story's pictures aren't needed any more
+    const old = seasonStories[language];
+    if (old && old.scenes) {
+      old.scenes.forEach(function (scene, index) {
+        const key = pictureKey(old, index);
+        removeAudioFile(key);
+        const link = storyPictures.get(key);
+        if (link && link !== "failed") URL.revokeObjectURL(link);
+        storyPictures.delete(key);
+      });
+    }
+    seasonStories[language] = story;
+    save("seasonStories", seasonStories, true);
+    storyBeingWritten = null;
+    storyButton.disabled = false;
+    if (language === myLanguage) {
+      showStory(story);
+    } else {
+      showQuizStatus("", storyQuiz); // Clears "Still writing the … story"
+      drawStoryPictures(story); // Ready for when you switch back to that language
+    }
+  } catch (error) {
+    storyBeingWritten = null;
+    storyButton.disabled = false;
+    if (language === myLanguage) showQuizStatus(error.message, storyQuiz);
+  }
+});
+
+showSeasonHeader();
+showStoryForLanguage();
+
+
 // ===== Settings: backup =====
 // A backup is one .json file with everything saved in this browser: the saved settings and
 // sentences (from localStorage) and the sound files (from IndexedDB, written out as text).
@@ -5672,7 +6567,8 @@ reviewQuiz.button.addEventListener("click", async function () {
 // The theme is left out too: it belongs to the device, so a restore never changes it
 // (and a "theme" inside an older backup is simply ignored).
 const BACKUP_KEYS = ["sentences", "audioLibrary", "myLanguage", "myLanguages", LEVEL_KEY,
-  "practiceTarget", "audioLoops", "audioSpeed", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong"];
+  "practiceTarget", "audioLoops", "audioSpeed", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong", "seasonStories", "storyMood"];
+// ("seasonStories" holds the story texts; their pictures stay on this device and are drawn again when missing)
 // ("knownWords" is the old format: it only exists in older backups, and is moved over after the restore)
 
 const backupDownload = document.getElementById("backup-download");
@@ -5856,7 +6752,9 @@ function restoreView() {
   if (!view) return;
 
   if (document.getElementById(view.tab)) showTab(view.tab);
-  if (document.getElementById(view.subtab)) showSubtab(view.subtab);
+  // Only a real subtab (Seasons used to be one, and is now its own Stories tab)
+  if (document.querySelector('.subtab[data-subtab="' + view.subtab + '"]')) showSubtab(view.subtab);
+  if (view.subtab === "season-panel") showTab("stories-tab");
   if (document.getElementById(view.immerseView)) showImmerseView(view.immerseView);
   filterLanguage = view.filterLanguage ?? "all";
   audioFilterLanguage = view.audioFilterLanguage ?? "all";

@@ -670,9 +670,9 @@ html[data-theme="matcha"]::after {
   background: linear-gradient(transparent, rgba(232, 226, 210, 0.14) 25%, rgba(232, 226, 210, 0.14) 75%, transparent);
 }
 
-/* Phone: the tabs are in two rows of two, so the first tab of the second row has nothing on its left */
+/* Phone: the tabs are in rows of two, so the first tab of each row has nothing on its left */
 @media (max-width: 760px) {
-  [data-theme="matcha"] .tab:nth-child(3)::before {
+  [data-theme="matcha"] .tab:nth-child(odd)::before {
     display: none;
   }
 }
@@ -3157,7 +3157,7 @@ button[class=""]:focus-visible::after {
    in exactly the same places in every theme, whatever the font. */
 #main-nav {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
   max-width: 800px;
   margin: 0 auto var(--card-gap);
@@ -3172,10 +3172,14 @@ button[class=""]:focus-visible::after {
   box-shadow: var(--shadow);
 }
 
-/* Narrower screens (like an iPhone): two rows of two */
+/* Narrower screens (like an iPhone): two tabs per row, and the last one (Settings) across the whole row */
 @media (max-width: 760px) {
   #main-nav {
     grid-template-columns: repeat(2, 1fr);
+  }
+
+  #main-nav .tab:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 }
 
@@ -3560,14 +3564,16 @@ button[class=""]:focus-visible::after {
 
 /* At the very top of Study, on its own row, in the middle: only as wide as the button,
    so the list only opens when the cursor is over the button itself */
-#study-tab > .dropdown {
+#study-tab > .dropdown,
+#stories-tab > .dropdown {
   display: block;
   width: fit-content;
   margin: 0 auto var(--card-gap);
 }
 
 /* Its list opens centred under the button */
-#study-tab > .dropdown .dropdown-menu {
+#study-tab > .dropdown .dropdown-menu,
+#stories-tab > .dropdown .dropdown-menu {
   left: 50%;
   transform: translateX(-50%);
 }
@@ -4117,7 +4123,8 @@ button[aria-disabled="true"] {
 }
 
 /* ===== Practice: target (Noun / Verb / Adjective) ===== */
-#practice-target {
+#practice-target,
+#story-mood {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -4758,6 +4765,204 @@ button[aria-disabled="true"] {
 
 .quiz-glossary b {
   font-weight: 600;
+}
+
+/* ===== Seasons: illustrated story and picture questions =====
+   Shared sizes only: themes change the colours through their variables, never the layout */
+#make-story {
+  margin-top: 18px; /* The same gap as "Mix it up" under the level buttons */
+}
+
+#story-quiz {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+/* Hidden things stay hidden, even buttons that have their own display */
+#season-panel [hidden] {
+  display: none;
+}
+
+.story-details {
+  margin-top: 12px;
+}
+
+.story-details > summary {
+  cursor: pointer;
+  padding: 6px 0;
+  color: var(--muted);
+}
+
+.story-name {
+  margin: 8px 0 0;
+  font-size: calc(21px * var(--text-scale));
+  font-weight: var(--reading-strong-weight);
+}
+
+.story-details > .hint {
+  margin: 0 0 12px;
+}
+
+/* One scene: the picture beside its text (stacked on a phone) */
+.story-scene {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 16px;
+  align-items: start;
+  padding: 12px;
+  margin-bottom: 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+}
+
+.story-text {
+  margin: 0 0 8px;
+  font-size: calc(18px * var(--text-scale));
+  unicode-bidi: plaintext;
+}
+
+.story-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.story-translation {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: calc(14px * var(--text-scale));
+}
+
+.story-start {
+  margin: 4px 0 8px;
+  text-align: center;
+}
+
+.story-redraw {
+  margin-bottom: 8px;
+}
+
+/* A picture: always square, with a short description until it's drawn */
+.story-picture {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  background: var(--soft);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-small);
+}
+
+button.story-picture {
+  cursor: pointer;
+}
+
+button.story-picture:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.story-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.story-picture-caption {
+  padding: 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.4;
+  text-align: center;
+}
+
+/* Right and wrong pictures get a ring in the quiz colours */
+.story-picture.right {
+  box-shadow: 0 0 0 3px #2e7d46;
+}
+
+.story-picture.wrong {
+  box-shadow: 0 0 0 3px #c0392b;
+}
+
+/* True or false: one picture, not too big */
+.story-picture-single {
+  max-width: 260px;
+  margin-bottom: 10px;
+}
+
+/* The pictures to choose from: four in a row, two on a phone */
+.story-picture-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: 10px 0;
+}
+
+/* Story order: the number tapped on a picture */
+.story-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  min-width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 15px;
+  line-height: 28px;
+  text-align: center;
+}
+
+/* Match: the word placed on a picture */
+.story-label {
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  border-radius: var(--radius-small);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: calc(15px * var(--text-scale));
+  line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.story-badge.right,
+.story-label.right {
+  background: #2e7d46;
+  color: white;
+}
+
+.story-badge.wrong,
+.story-label.wrong {
+  background: #c0392b;
+  color: white;
+}
+
+@media (max-width: 600px) {
+  .story-scene {
+    grid-template-columns: 1fr;
+  }
+
+  .story-scene > .story-picture {
+    max-width: 320px;
+  }
+
+  .story-picture-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
 }
 
 /* The Source box with its ▾ list of earlier sources (looks like the language list) */
