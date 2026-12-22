@@ -2667,20 +2667,31 @@ function stopAudioIfEntryChanged() {
 // so you never answer questions about a sentence that isn't shown.
 // ("var" and getElementById, because this can run at start-up, before the Practice code below is read)
 var practiceEntry = null; // The entry the questions on screen (or being made) are about
+var practiceLanguage = null; // The language that was chosen when they were made
+// Each new set (or reset) gets a new number. Questions that arrive with an old number
+// are dropped, so a set still loading can't pop up after the entry or language changed.
+var practiceRound = 0;
+var reviewRound = 0;
 function clearPracticeIfEntryChanged() {
   // Review questions belong to a language: wipe them when another language is chosen
   const review = document.getElementById("review-list");
   if (review.dataset.language && review.dataset.language !== myLanguage) {
+    reviewRound++;
     review.innerHTML = "";
     review.dataset.language = "";
     document.getElementById("review-status").hidden = true;
+    document.getElementById("make-review").disabled = false;
   }
-  if (practiceEntry === selectedEntry) return;
+  // Practice questions belong to one entry in one language: wipe them when either changes
+  if (practiceEntry === selectedEntry && practiceLanguage === myLanguage) return;
+  practiceRound++;
   practiceEntry = null;
+  practiceLanguage = null;
   document.getElementById("quiz-list").innerHTML = "";
   const status = document.getElementById("quiz-status");
   status.textContent = "";
   status.hidden = true;
+  document.getElementById("make-questions").disabled = false;
 }
 
 showLoops();
@@ -5542,15 +5553,14 @@ makeQuestionsButton.addEventListener("click", async function () {
   makeQuestionsButton.disabled = true;
   quizList.innerHTML = "";
   practiceEntry = entry;
+  practiceLanguage = myLanguage;
+  const round = ++practiceRound;
   showQuizStatus("Making " + level + " questions about " + practiceTarget + "s…");
 
   try {
     const questions = await makeQuestionSet(entry, level, practiceTarget);
-    // Another entry was chosen while waiting: these questions are about the old one, so drop them
-    if (selectedEntry !== entry) {
-      makeQuestionsButton.disabled = false;
-      return;
-    }
+    // Another entry or language was chosen while waiting: these questions are old, so drop them
+    if (round !== practiceRound) return;
     if (questions.length === 0) {
       showQuizStatus("GPT's questions couldn't be used. Please try again.");
     } else {
@@ -5558,6 +5568,7 @@ makeQuestionsButton.addEventListener("click", async function () {
       showQuestions(questions);
     }
   } catch (error) {
+    if (round !== practiceRound) return;
     showQuizStatus(error.message);
   }
   makeQuestionsButton.disabled = false;
@@ -5634,9 +5645,12 @@ reviewQuiz.button.addEventListener("click", async function () {
   reviewQuiz.button.disabled = true;
   reviewQuiz.list.innerHTML = "";
   reviewQuiz.list.dataset.language = myLanguage;
+  const round = ++reviewRound;
   showQuizStatus("Mixing " + level + " questions from your " + languageLabel(myLanguage) + " entries…", reviewQuiz);
   try {
     const questions = await makeQuestionSet(entry, level, practiceTarget);
+    // Another language was chosen while waiting: these questions are old, so drop them
+    if (round !== reviewRound) return;
     if (questions.length === 0) {
       showQuizStatus("GPT's questions couldn't be used. Please try again.", reviewQuiz);
     } else {
@@ -5644,6 +5658,7 @@ reviewQuiz.button.addEventListener("click", async function () {
       showQuestions(questions, reviewQuiz);
     }
   } catch (error) {
+    if (round !== reviewRound) return;
     showQuizStatus(error.message, reviewQuiz);
   }
   reviewQuiz.button.disabled = false;

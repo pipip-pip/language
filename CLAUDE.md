@@ -39,7 +39,7 @@ Scripts load in this order: `topics.js` → `ai-topics.js` → `app.js`. They sh
   - *Practice* subtab:
     - CEFR level picker (A1–C2, coloured per theme);
     - Practice Target (noun/verb/adjective/mix; `targetWords` turns it into prompt wording);
-    - **✨ Spin Up a Challenge**, which asks GPT for questions about the selected entry.
+    - **✨ Spin Up a Challenge**, which asks GPT for questions about the selected entry. The questions are wiped automatically when the selected entry or the language changes (`clearPracticeIfEntryChanged`, via `showImmerse`); `practiceRound` / `reviewRound` drop sets that finish loading after such a change.
   - *Immerse* subtab:
     - **Pure Text**: the sentence, big.
     - **Grammar Lens**: GPT finds the nouns, which are coloured by gender (`NOUN_GENDERS`; English and Turkish have none).
