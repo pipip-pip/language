@@ -282,9 +282,18 @@
     <!-- Review: questions from the stories you've already read (no new GPT or pictures needed) -->
     <section class="box" id="story-review-panel" hidden>
       <h2>Review</h2>
-      <p class="hint">Questions mixed from your past stories in this language.</p>
-      <h3>Level</h3>
-      <div class="story-level-filter" id="story-review-levels"></div>
+      <p class="hint">Mixed questions from your past stories in this language.</p>
+      <!-- The same level as Practice and Study's Review: all pickers change one shared level -->
+      <h3>How Deep Today?</h3>
+      <div class="level-picker">
+        <button class="level" data-level="A1">A1</button>
+        <button class="level" data-level="A2">A2</button>
+        <button class="level" data-level="B1">B1</button>
+        <button class="level" data-level="B2">B2</button>
+        <button class="level" data-level="C1">C1</button>
+        <button class="level" data-level="C2">C2</button>
+      </div>
+
       <button type="button" id="make-story-review">Mix it up</button>
       <div class="panel-scroll">
       <p id="story-review-status" class="hint status-line" hidden></p>
@@ -295,9 +304,8 @@
     <!-- History: every story written in this language, grouped by level -->
     <section class="box" id="story-history-panel" hidden>
       <h2>History</h2>
-      <p class="hint">Your past stories in this language. Open one to read it and answer its questions again.</p>
-      <h3>Level</h3>
-      <div class="story-level-filter" id="story-history-levels"></div>
+      <!-- Filter buttons: All, then one per level (like the filters in Sentences and Audio) -->
+      <div id="story-history-filter"></div>
       <div class="panel-scroll">
       <p id="story-history-empty" class="hint" hidden></p>
       <div id="story-history-list"></div>

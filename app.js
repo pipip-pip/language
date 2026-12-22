@@ -3795,8 +3795,17 @@ openaiForget.addEventListener("click", function () {
 
 showOpenaiStatus();
 
+// The whole app uses UK English, so everything GPT writes in English does too
+// (meanings, translations, explanations, picture descriptions). Added to every request here, in one place.
+const BRITISH_ENGLISH_RULE = "Whenever you write in English, use British English spelling, words and punctuation " +
+  "(e.g. colour, organise, centre, practise as a verb, flat not apartment, holiday not vacation, mum not mom, " +
+  "autumn not fall, 'single quotes' are fine). This never changes the text that is in another language.";
+
 // Send a request to OpenAI and return its answer. If it fails, the error explains why in plain words.
 async function askOpenai(request) {
+  request = Object.assign({}, request, {
+    messages: [{ role: "system", content: BRITISH_ENGLISH_RULE }].concat(request.messages || []),
+  });
   let response;
   try {
     response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -5750,8 +5759,9 @@ showStoryMood();
 
 // The picture models, best value first. Some accounts can't use the newer ones yet
 // (OpenAI asks you to verify your organisation first), so the next one is tried instead.
-const IMAGE_MODELS = ["gpt-image-1-mini", "gpt-image-1", "dall-e-3"];
+const IMAGE_MODELS = ["gpt-image-1-mini", "gpt-image-1.5", "gpt-image-1", "dall-e-3"];
 let workingImageModel = null; // The first model that worked, so the others aren't tried again
+const droppedPictureSettings = {}; // model → settings it said it doesn't know, so they're left out next time
 
 const STORY_SCENES = 4;
 const STORY_FORMAT = 1; // Raise this if the saved story's shape ever changes
@@ -6063,9 +6073,11 @@ async function askForStory(language, level, mood) {
 // ----- Drawing the pictures -----
 
 // Ask one picture model for one picture. Returns the picture as a file (Blob).
+// The extra settings (quality, file type, …) differ between models and change over time. If OpenAI says
+// one isn't known ("Unknown parameter: 'response_format'"), it's left out and the same model is asked again.
 async function askForPicture(model, prompt) {
   const request = { model: model, prompt: prompt, n: 1, size: "1024x1024" };
-  if (model === "dall-e-3") {
+  if (model.startsWith("dall-e")) {
     request.response_format = "b64_json"; // The picture itself, not a link that expires
   } else {
     // Small JPEGs are plenty for a phone screen, and cheaper ("medium" on mini still costs about 1 cent)
@@ -6073,28 +6085,55 @@ async function askForPicture(model, prompt) {
     request.output_format = "jpeg";
     request.output_compression = 80;
   }
-  let response;
-  try {
-    response = await fetch("https://api.openai.com/v1/images/generations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": "Bearer " + openaiKey },
-      body: JSON.stringify(request),
-    });
-  } catch {
-    throw new Error("The picture couldn't be drawn.");
+  const optional = ["response_format", "quality", "output_format", "output_compression"];
+  (droppedPictureSettings[model] || []).forEach(function (setting) { delete request[setting]; });
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    let response;
+    try {
+      response = await fetch("https://api.openai.com/v1/images/generations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + openaiKey },
+        body: JSON.stringify(request),
+      });
+    } catch {
+      // The browser hides OpenAI's error replies, so this can also mean the model isn't open to this account
+      throw new Error("couldn't reach OpenAI (the model may not be available to your account)");
+    }
+    const data = await response.json().catch(function () { return {}; });
+    if (!response.ok) {
+      const message = data.error && data.error.message ? data.error.message : "error " + response.status;
+      // A setting this model doesn't know: leave it out and ask again
+      const unknown = message.match(/(?:Unknown|Unsupported|unrecognized) parameter:? '?([a-z_]+)'?/i)
+        || (data.error && data.error.param && /not supported|unknown|invalid/i.test(message) ? [null, data.error.param] : null);
+      if (unknown && optional.includes(unknown[1]) && unknown[1] in request) {
+        delete request[unknown[1]];
+        droppedPictureSettings[model] = (droppedPictureSettings[model] || []).concat(unknown[1]);
+        continue;
+      }
+      const error = new Error(message);
+      // A wrong key or no credit: another model won't help
+      error.stopTrying = response.status === 401 || response.status === 429;
+      throw error;
+    }
+
+    const item = data.data && data.data[0];
+    let blob = null;
+    if (item && item.b64_json) {
+      const type = request.output_format === "jpeg" ? "image/jpeg" : "image/png";
+      blob = await (await fetch("data:" + type + ";base64," + item.b64_json)).blob();
+    } else if (item && item.url) {
+      // Some models send a link instead: fetch the picture from it
+      try {
+        blob = await (await fetch(item.url)).blob();
+      } catch {
+        throw new Error("the picture came as a link the browser couldn't open");
+      }
+    }
+    if (!blob) throw new Error("no picture came back");
+    return smallerPicture(blob);
   }
-  const data = await response.json().catch(function () { return {}; });
-  if (!response.ok) {
-    const error = new Error(data.error && data.error.message ? data.error.message : "The picture couldn't be drawn.");
-    // A wrong key or no credit: another model won't help
-    error.stopTrying = response.status === 401 || response.status === 429;
-    throw error;
-  }
-  const picture = data.data && data.data[0] && data.data[0].b64_json;
-  if (!picture) throw new Error("No picture came back.");
-  const type = model === "dall-e-3" ? "image/png" : "image/jpeg";
-  const blob = await (await fetch("data:" + type + ";base64," + picture)).blob();
-  return smallerPicture(blob);
+  throw new Error("the model didn't accept the request");
 }
 
 // Make the picture 768 px wide as a JPEG, so it takes little room in the browser's storage.
@@ -6114,21 +6153,23 @@ async function smallerPicture(blob) {
   }
 }
 
-// Try the picture models one after another until one works
+// Try the picture models one after another until one works. If none does, the error lists
+// what each model said, so the real reason is visible (not just the last model's).
 async function drawPicture(prompt) {
   const models = workingImageModel ? [workingImageModel] : IMAGE_MODELS;
-  let lastError = null;
+  const problems = [];
   for (const model of models) {
     try {
       const blob = await askForPicture(model, prompt);
       workingImageModel = model;
       return blob;
     } catch (error) {
-      lastError = error;
+      problems.push(model + ": " + error.message);
       if (error.stopTrying) break;
     }
   }
-  throw lastError;
+  if (workingImageModel) workingImageModel = null; // It stopped working: try them all next time
+  throw new Error(problems.join(" · "));
 }
 
 // What the illustrator is asked for: the same style and characters in every scene, and never any writing
@@ -6192,7 +6233,16 @@ async function drawStoryPictures(story, loadOnly) {
     refreshPictureTiles(key);
   };
   await drawOne(missing[0]);
-  await Promise.all(missing.slice(1).map(drawOne));
+  if (failures > 0) {
+    // No model could draw the first one: the others would fail the same way, so don't ask again
+    missing.slice(1).forEach(function (index) {
+      failures++;
+      storyPictures.set(pictureKey(story, index), "failed");
+      refreshPictureTiles(pictureKey(story, index));
+    });
+  } else {
+    await Promise.all(missing.slice(1).map(drawOne));
+  }
 
   if (failures > 0 && story.language === myLanguage) {
     showQuizStatus((failures === missing.length ? "The pictures couldn't be drawn" : "Some pictures couldn't be drawn") +
@@ -6717,9 +6767,10 @@ storyButton.addEventListener("click", async function () {
 });
 
 
-// ----- Level filter (shared by Review and History) -----
-// "All" or one level. Only levels that have stories in this language are offered, with their count.
-let storyLevelFilter = "all";
+// ----- History's level filter -----
+// "All" or one level, with the same buttons as the language filters in Sentences and Audio.
+// Remembered with the rest of the view.
+let storyLevelFilter = loadSaved("view", {}).storyLevelFilter || "all";
 
 function storiesInLanguage() {
   return storyHistory.filter(function (story) { return story.language === myLanguage; });
@@ -6732,33 +6783,30 @@ function storiesForFilter() {
 }
 
 function drawStoryLevelFilters() {
-  const stories = storiesInLanguage();
-  const levels = ["A1", "A2", "B1", "B2", "C1", "C2"].filter(function (level) {
-    return stories.some(function (story) { return story.level === level; });
-  });
-  if (storyLevelFilter !== "all" && !levels.includes(storyLevelFilter)) storyLevelFilter = "all";
-  document.querySelectorAll(".story-level-filter").forEach(function (row) {
-    row.innerHTML = "";
-    ["all"].concat(levels).forEach(function (level) {
-      const count = level === "all" ? stories.length
-        : stories.filter(function (story) { return story.level === level; }).length;
-      const chip = makeButton((level === "all" ? "All" : level) + " · " + count, "filter-button", function () {
-        storyLevelFilter = level;
-        drawStoryLevelFilters();
-        showStoryHistory();
-      });
-      chip.classList.toggle("selected", level === storyLevelFilter);
-      row.append(chip);
+  const row = document.getElementById("story-history-filter");
+  row.innerHTML = "";
+  ["all", "A1", "A2", "B1", "B2", "C1", "C2"].forEach(function (level) {
+    const chip = makeButton(level === "all" ? "All" : level, "filter-button", function () {
+      storyLevelFilter = level;
+      confirmingStoryId = null;
+      drawStoryLevelFilters();
+      showStoryHistory();
+      saveView();
     });
+    chip.classList.toggle("selected", level === storyLevelFilter);
+    row.append(chip);
   });
 }
 
 
 // ----- Review: questions mixed from past stories -----
-// No GPT and no new pictures: the questions saved with each story are asked again,
-// a few from each of up to REVIEW_STORIES random stories, mixed together.
-const REVIEW_STORIES = 5;
-const REVIEW_STORY_QUESTIONS = 8;
+// The same conditions as Review in Study: the shared level (How Deep Today?, A2 if none),
+// up to REVIEW_ENTRIES random stories at that level, QUESTIONS_PER_SET questions, no kind more than
+// MAX_SAME_TYPE times, one gender question at A1-A2 (sometimes at B1-B2, never at C1-C2 or in a
+// language without genders), no reading at A1, never the same kinds in the same order twice in a row,
+// and the questions spread over different stories. No GPT and no new pictures: the questions saved
+// with each story are asked again.
+let lastStoryReviewPlan = "";
 
 const storyReviewList = document.getElementById("story-review-list");
 const storyReviewQuiz = {
@@ -6769,26 +6817,82 @@ const storyReviewQuiz = {
 };
 storyReviewList.quizArea = storyReviewQuiz;
 
+// Every question a story can give: its picture and true/false questions, the reading question,
+// match, order, and a gender question about one of its nouns
+function storyCandidates(story) {
+  const candidates = [];
+  const add = function (kind, data) { candidates.push({ kind: kind, data: data, story: story }); };
+  story.picture_questions.forEach(function (question) { add("pick", question); });
+  story.true_false.forEach(function (question) { add("truth", question); });
+  if (story.reading && !NO_READING_LEVELS.includes(story.level)) add("reading", story.reading);
+  add("match");
+  add("order");
+  if (genderChoices(story, story.level).length > 0) {
+    const nouns = story.scenes.map(function (scene, index) { return scene.word_gender ? index : -1; })
+      .filter(function (index) { return index >= 0; });
+    if (nouns.length > 0) add("gender", nouns[Math.floor(Math.random() * nouns.length)]);
+  }
+  return candidates;
+}
+
+// Pick the set, following the rules above
+function pickStoryReviewSteps(stories, level) {
+  const all = [];
+  stories.forEach(function (story) { all.push(...storyCandidates(story)); });
+  let plan = [];
+  for (let attempt = 0; attempt < 30; attempt++) {
+    let pool = shuffled(all, true);
+    plan = [];
+    const counts = {};
+    const storyUse = new Map();
+    const take = function (step) {
+      plan.push(step);
+      counts[step.kind] = (counts[step.kind] || 0) + 1;
+      storyUse.set(step.story, (storyUse.get(step.story) || 0) + 1);
+    };
+    // A1-A2: exactly one gender question (if there is one); B1-B2: gender like any other kind
+    if (ONE_GENDER_LEVELS.includes(level)) {
+      const gender = pool.find(function (step) { return step.kind === "gender"; });
+      if (gender) take(gender);
+      pool = pool.filter(function (step) { return step.kind !== "gender"; });
+    }
+    while (plan.length < QUESTIONS_PER_SET) {
+      const choices = pool.filter(function (step) {
+        return !plan.includes(step) && (counts[step.kind] || 0) < MAX_SAME_TYPE;
+      });
+      if (choices.length === 0) break;
+      // Prefer the stories used least so far, so the set mixes them
+      const least = Math.min(...choices.map(function (step) { return storyUse.get(step.story) || 0; }));
+      const best = choices.filter(function (step) { return (storyUse.get(step.story) || 0) === least; });
+      take(best[Math.floor(Math.random() * best.length)]);
+    }
+    plan = shuffled(plan, true);
+    // A new set mustn't be the same kinds in the same order as the last one
+    if (plan.map(function (step) { return step.kind; }).join() !== lastStoryReviewPlan) break;
+  }
+  lastStoryReviewPlan = plan.map(function (step) { return step.kind; }).join();
+  return plan;
+}
+
 storyReviewQuiz.button.addEventListener("click", function () {
-  const stories = shuffled(storiesForFilter(), true).slice(0, REVIEW_STORIES);
-  if (stories.length === 0) {
-    storyReviewList.innerHTML = "";
-    showQuizStatus("No stories " + (storyLevelFilter === "all" ? "" : "at " + storyLevelFilter + " ") + "in " +
-      (myLanguage ? languageLabel(myLanguage) : "this language") + " yet. Write one in Practice first.", storyReviewQuiz);
+  if (!myLanguage) {
+    showQuizStatus("Choose a language at the top first.", storyReviewQuiz);
     return;
   }
-  // Take the questions in turns, one story after another, so they mix
-  const piles = stories.map(function (story) { return shuffled(storySteps(story), true); });
-  const steps = [];
-  while (steps.length < REVIEW_STORY_QUESTIONS && piles.some(function (pile) { return pile.length > 0; })) {
-    piles.forEach(function (pile) {
-      if (pile.length > 0 && steps.length < REVIEW_STORY_QUESTIONS) steps.push(pile.shift());
-    });
+  const level = myLevel || "A2"; // No level picked: a gentle A2, like Study
+  const stories = shuffled(storiesInLanguage().filter(function (story) { return story.level === level; }), true)
+    .slice(0, REVIEW_ENTRIES);
+  storyReviewList.innerHTML = "";
+  if (stories.length === 0) {
+    showQuizStatus("No " + level + " stories in " + languageLabel(myLanguage) + " yet. Write one in Practice, " +
+      "or choose another level.", storyReviewQuiz);
+    return;
   }
+  const steps = pickStoryReviewSteps(stories, level);
   stories.forEach(function (story) { drawStoryPictures(story); }); // Saved pictures (missing ones drawn once)
-  showQuizStatus((storyLevelFilter === "all" ? "All levels" : storyLevelFilter) + " · from " +
-    stories.length + (stories.length === 1 ? " story" : " stories"), storyReviewQuiz);
-  showStoryCards(shuffled(steps, true), storyReviewQuiz, "Mix again", true);
+  showQuizStatus(level + " · mixed review · from " + stories.length + (stories.length === 1 ? " story" : " stories"),
+    storyReviewQuiz);
+  showStoryCards(steps, storyReviewQuiz, "New set of questions", true);
 });
 
 
@@ -6801,19 +6905,22 @@ function showStoryHistory() {
   storyHistoryList.innerHTML = "";
   const stories = storiesForFilter().slice().reverse(); // Newest first
   storyHistoryEmpty.hidden = stories.length > 0;
-  storyHistoryEmpty.textContent = "No stories " + (myLanguage ? "in " + languageLabel(myLanguage) + " " : "") +
-    "yet. Write one in Practice.";
+  storyHistoryEmpty.textContent = "No " + (storyLevelFilter === "all" ? "" : storyLevelFilter + " ") + "stories " +
+    (myLanguage ? "in " + languageLabel(myLanguage) + " " : "") + "yet. Write one in Practice.";
 
-  // Grouped by level, A1 first
+  // Grouped by level, A1 first (a heading only under All: with one level chosen, the button says it)
   ["A1", "A2", "B1", "B2", "C1", "C2"].forEach(function (level) {
     const group = stories.filter(function (story) { return story.level === level; });
     if (group.length === 0) return;
-    const heading = document.createElement("h3");
-    heading.textContent = level;
+    if (storyLevelFilter === "all") {
+      const heading = document.createElement("h3");
+      heading.textContent = level;
+      storyHistoryList.append(heading);
+    }
     const list = document.createElement("ul");
     list.className = "story-history-group";
     group.forEach(function (story) { list.append(makeHistoryRow(story)); });
-    storyHistoryList.append(heading, list);
+    storyHistoryList.append(list);
   });
 }
 
@@ -7085,6 +7192,7 @@ function saveView() {
     tab: openTab.dataset.tab,
     subtab: openSubtab.dataset.subtab,
     storySubtab: openStorySubtab.dataset.subtab,
+    storyLevelFilter: storyLevelFilter,
     immerseView: openView.dataset.view,
     filterLanguage: filterLanguage,
     audioFilterLanguage: audioFilterLanguage,

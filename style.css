@@ -3780,7 +3780,8 @@ button[class=""]:focus-visible::after {
 
 /* ===== My sentences and My audio: language filter ===== */
 #sentence-filter,
-#audio-filter {
+#audio-filter,
+#story-history-filter {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -4125,8 +4126,7 @@ button[aria-disabled="true"] {
 
 /* ===== Practice: target (Noun / Verb / Adjective) ===== */
 #practice-target,
-#story-mood,
-.story-level-filter {
+#story-mood {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
