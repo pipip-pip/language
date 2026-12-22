@@ -246,7 +246,15 @@
       <ul class="dropdown-menu" id="stories-language-menu"></ul>
     </div>
 
-    <!-- Seasons: a short illustrated story about today's season, then picture questions -->
+    <!-- Smaller tabs inside Stories: Practice (a new story), Review (questions from past stories),
+         History (all past stories, by level). They work like the subtabs in Study. -->
+    <nav id="stories-nav" class="subtab-nav">
+      <button type="button" class="subtab active" data-subtab="season-panel">Practice</button>
+      <button type="button" class="subtab" data-subtab="story-review-panel">Review</button>
+      <button type="button" class="subtab" data-subtab="story-history-panel">History</button>
+    </nav>
+
+    <!-- Practice: a short illustrated story about today's season, then picture questions -->
     <section class="box" id="season-panel">
       <h2 id="season-title">Season Story</h2>
       <p class="hint">A short story at your level, in the mood you choose, with pictures, using words from your entries. Read it, then answer picture questions.</p>
@@ -268,6 +276,31 @@
       <p id="story-status" class="hint status-line" hidden></p>
       <div id="story-view"></div>
       <ol id="story-quiz"></ol>
+      </div>
+    </section>
+
+    <!-- Review: questions from the stories you've already read (no new GPT or pictures needed) -->
+    <section class="box" id="story-review-panel" hidden>
+      <h2>Review</h2>
+      <p class="hint">Questions mixed from your past stories in this language.</p>
+      <h3>Level</h3>
+      <div class="story-level-filter" id="story-review-levels"></div>
+      <button type="button" id="make-story-review">Mix it up</button>
+      <div class="panel-scroll">
+      <p id="story-review-status" class="hint status-line" hidden></p>
+      <ol id="story-review-list"></ol>
+      </div>
+    </section>
+
+    <!-- History: every story written in this language, grouped by level -->
+    <section class="box" id="story-history-panel" hidden>
+      <h2>History</h2>
+      <p class="hint">Your past stories in this language. Open one to read it and answer its questions again.</p>
+      <h3>Level</h3>
+      <div class="story-level-filter" id="story-history-levels"></div>
+      <div class="panel-scroll">
+      <p id="story-history-empty" class="hint" hidden></p>
+      <div id="story-history-list"></div>
       </div>
     </section>
   </main>

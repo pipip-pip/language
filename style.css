@@ -3801,7 +3801,8 @@ button[class=""]:focus-visible::after {
 
 /* ===== Study: Practice / Immerse tabs ===== */
 /* Smaller than the main navigation bar, with a line under the chosen one */
-#study-nav {
+#study-nav,
+#stories-nav {
   display: flex;
   gap: 4px;
   margin-bottom: 12px;
@@ -4124,7 +4125,8 @@ button[aria-disabled="true"] {
 
 /* ===== Practice: target (Noun / Verb / Adjective) ===== */
 #practice-target,
-#story-mood {
+#story-mood,
+.story-level-filter {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -4788,8 +4790,92 @@ button[aria-disabled="true"] {
   padding: 0;
 }
 
+/* Review: "Mix it up" gets the same gap under the level chips as Study's Review */
+#make-story-review {
+  margin-top: 18px;
+}
+
+#story-review-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+/* Review cards: which story the question comes from, under the instruction */
+.story-from {
+  padding-top: 0;
+}
+
+/* History: one row per story, grouped under level headings */
+.story-history-group {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+}
+
+.story-history-row {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-left: 4px solid var(--input-border);
+  border-radius: var(--radius);
+}
+
+/* The story that's open in Practice */
+.story-history-row.selected {
+  border-left-color: var(--accent-ink);
+}
+
+.story-thumb {
+  width: 64px;
+}
+
+/* Small picture: the short description is too long to fit, so only the picture or a plain square shows */
+.story-thumb .story-picture-caption {
+  display: none;
+}
+
+.story-history-title {
+  margin: 0;
+  font-size: calc(16px * var(--text-scale));
+  font-weight: var(--reading-strong-weight);
+}
+
+.story-history-about {
+  margin: 0;
+}
+
+.story-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+.story-confirm-label:disabled {
+  opacity: 1;
+  background: none;
+}
+
+/* Phones: the buttons go under the title, beside the picture */
+@media (max-width: 600px) {
+  .story-history-row {
+    grid-template-columns: 64px 1fr;
+  }
+
+  .story-history-actions {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+}
+
 /* Hidden things stay hidden, even buttons that have their own display */
-#season-panel [hidden] {
+#stories-tab [hidden] {
   display: none;
 }
 

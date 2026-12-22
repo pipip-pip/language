@@ -937,14 +937,18 @@ tabButtons.forEach(function (button) {
 // ----- Smaller tabs inside Study: Practice and Immerse -----
 const subtabButtons = document.querySelectorAll(".subtab");
 
-// Show one of them (e.g. "immerse-panel") and hide the other
+// Show one of them (e.g. "immerse-panel") and hide the others in the same row.
+// Study and Stories each have their own row, so switching in one never touches the other.
 function showSubtab(panelId) {
   requestAnimationFrame(fitStudyPanels);
-  subtabButtons.forEach(function (button) {
-    const isThisOne = button.dataset.subtab === panelId;
+  const chosen = document.querySelector('.subtab[data-subtab="' + panelId + '"]');
+  if (!chosen) return;
+  chosen.parentElement.querySelectorAll(".subtab").forEach(function (button) {
+    const isThisOne = button === chosen;
     button.classList.toggle("active", isThisOne);
     document.getElementById(button.dataset.subtab).hidden = !isThisOne;
   });
+  if (window.whenStorySubtabShown) window.whenStorySubtabShown(panelId); // Review and History fill themselves
 }
 
 subtabButtons.forEach(function (button) {
@@ -5761,9 +5765,27 @@ const storyQuizList = document.getElementById("story-quiz");
 const storyQuiz = { list: storyQuizList, status: storyStatus, button: storyButton, score: null };
 storyQuizList.quizArea = storyQuiz;
 
-// { Polish: { id, language, level, season, date, title, look, scenes, … } }
-let seasonStories = loadSaved("seasonStories", {});
+// Every story ever written, oldest first: [{ id, language, level, mood, season, date, title, look, scenes, … }]
+// (Before History existed only the last story per language was kept, in "seasonStories": it's moved over once.)
+let storyHistory = loadSaved("storyHistory", null);
+if (!Array.isArray(storyHistory)) {
+  storyHistory = Object.values(loadSaved("seasonStories", {})).filter(function (story) {
+    return story && story.format === STORY_FORMAT;
+  });
+  save("storyHistory", storyHistory, true);
+  save("seasonStories", null, true);
+}
+
+// The newest story in a language (or null)
+function newestStory(language) {
+  for (let index = storyHistory.length - 1; index >= 0; index--) {
+    if (storyHistory[index].language === language) return storyHistory[index];
+  }
+  return null;
+}
+
 let storyLanguageShown = null; // The language whose story is on screen
+let storyShown = null;         // The story in Practice (the newest, or one opened from History)
 let storyBeingWritten = null;  // The language a story is being written for (or null)
 
 // Pictures that are ready: picture key → a link the <img> can show, or "failed"
@@ -6128,7 +6150,8 @@ function refreshPictureTiles(key) {
 
 // Load the saved pictures of a story, and draw the ones that are missing.
 // The first one is drawn alone (to find a model that works), then the rest at the same time.
-async function drawStoryPictures(story) {
+// loadOnly: only show the saved ones (History's small pictures never pay for new ones).
+async function drawStoryPictures(story, loadOnly) {
   const missing = [];
   for (let index = 0; index < story.scenes.length; index++) {
     const key = pictureKey(story, index);
@@ -6142,7 +6165,7 @@ async function drawStoryPictures(story) {
     }
   }
   if (missing.length === 0) return;
-  if (!openaiKey) {
+  if (!openaiKey || loadOnly) {
     // No key on this device (e.g. after restoring a backup elsewhere): show the descriptions instead
     missing.forEach(function (index) {
       storyPictures.set(pictureKey(story, index), "failed");
@@ -6317,8 +6340,9 @@ function showStory(story) {
   drawStoryPictures(story);
 }
 
-// A question card with its number and instruction (the same look as Practice)
-function makeStoryCard(number, instruction) {
+// A question card with its number and instruction (the same look as Practice).
+// from: the story's title, shown in Review, where questions come from many stories.
+function makeStoryCard(number, instruction, from) {
   const card = document.createElement("li");
   card.className = "quiz-card";
   const header = document.createElement("div");
@@ -6331,6 +6355,12 @@ function makeStoryCard(number, instruction) {
   line.className = "quiz-instruction";
   line.textContent = instruction;
   titles.append(line);
+  if (from) {
+    const source = document.createElement("p");
+    source.className = "quiz-instruction story-from";
+    source.textContent = "From “" + from + "”";
+    titles.append(source);
+  }
   header.append(circle, titles);
   card.append(header);
   return card;
@@ -6544,48 +6574,58 @@ function storyGenderScene(story) {
   return usable[Math.floor(Math.random() * usable.length)];
 }
 
-// The questions, in an order that mixes the kinds: pick, match, true/false, reading, pick, true/false, order
-function showStoryQuestions(story) {
-  storyQuizList.innerHTML = "";
+// The question steps of one story, in an order that mixes the kinds:
+// pick, match, (gender), true/false, (reading), pick, true/false, order.
+// Each step is { kind, data, story }, so Review can mix steps from many stories.
+function storySteps(story) {
   const steps = [];
+  const add = function (kind, data) { steps.push({ kind: kind, data: data, story: story }); };
   const picks = story.picture_questions.slice();
   const truths = story.true_false.slice();
-  if (picks.length > 0) steps.push(["pick", picks.shift()]);
-  steps.push(["match"]);
+  if (picks.length > 0) add("pick", picks.shift());
+  add("match");
   const genderScene = storyGenderScene(story);
-  if (genderScene >= 0) steps.push(["gender", genderScene]);
-  if (truths.length > 0) steps.push(["truth", truths.shift()]);
-  if (story.reading) steps.push(["reading", story.reading]);
-  if (picks.length > 0) steps.push(["pick", picks.shift()]);
-  if (truths.length > 0) steps.push(["truth", truths.shift()]);
-  steps.push(["order"]);
+  if (genderScene >= 0) add("gender", genderScene);
+  if (truths.length > 0) add("truth", truths.shift());
+  if (story.reading) add("reading", story.reading);
+  if (picks.length > 0) add("pick", picks.shift());
+  if (truths.length > 0) add("truth", truths.shift());
+  add("order");
+  return steps;
+}
 
-  storyQuiz.score = { answered: 0, correct: 0, total: steps.length };
-  // Fixed English lines at A1-B2 (never in the wrong language); at C1-C2 GPT's, in the practice language
-  const english = {
-    pick: "Which picture shows this?",
-    match: "Tap a word, then its picture.",
-    truth: "Look at the picture. Is it true?",
-    reading: "Answer about the story.",
-    order: "Tap the pictures in the order they happened.",
-    gender: QUESTION_INSTRUCTIONS.gender,
-  };
-  const instructions = {};
-  Object.keys(english).forEach(function (kind) {
-    const own = story.instructions && story.instructions[kind];
-    instructions[kind] = own && own.trim() ? own : english[kind];
-  });
+// The line at the top of a card. Fixed English at A1-B2 (never in the wrong language);
+// at C1-C2 the story's own, in the practice language.
+const STORY_INSTRUCTIONS = {
+  pick: "Which picture shows this?",
+  match: "Tap a word, then its picture.",
+  truth: "Look at the picture. Is it true?",
+  reading: "Answer about the story.",
+  order: "Tap the pictures in the order they happened.",
+  gender: QUESTION_INSTRUCTIONS.gender,
+};
+function storyInstruction(story, kind) {
+  const own = story.instructions && story.instructions[kind];
+  return own && own.trim() ? own : STORY_INSTRUCTIONS[kind];
+}
+
+// Show question cards in a quiz area (Practice or Review), with a button under the last one.
+// showSource: write which story each card comes from (Review).
+function showStoryCards(steps, area, moreLabel, showSource) {
+  area.list.innerHTML = "";
+  area.score = { answered: 0, correct: 0, total: steps.length };
 
   steps.forEach(function (step, index) {
-    const card = makeStoryCard(index + 1, instructions[step[0]]);
-    storyQuizList.append(card); // First, so markAnswer can find the score through the list
-    if (step[0] === "pick") makePicturePick(card, story, step[1]);
-    if (step[0] === "match") makePictureMatch(card, story);
-    if (step[0] === "truth") makeTrueFalse(card, story, step[1]);
-    if (step[0] === "order") makeStoryOrder(card, story);
-    if (step[0] === "gender") makeStoryGender(card, story, step[1]);
-    if (step[0] === "reading") {
-      const reading = step[1];
+    const story = step.story;
+    const card = makeStoryCard(index + 1, storyInstruction(story, step.kind), showSource ? story.title : "");
+    area.list.append(card); // First, so markAnswer can find the score through the list
+    if (step.kind === "pick") makePicturePick(card, story, step.data);
+    if (step.kind === "match") makePictureMatch(card, story);
+    if (step.kind === "truth") makeTrueFalse(card, story, step.data);
+    if (step.kind === "order") makeStoryOrder(card, story);
+    if (step.kind === "gender") makeStoryGender(card, story, step.data);
+    if (step.kind === "reading") {
+      const reading = step.data;
       const question = document.createElement("p");
       question.className = "quiz-question";
       question.textContent = reading.question;
@@ -6596,23 +6636,28 @@ function showStoryQuestions(story) {
     }
   });
 
-  // Under the last question: a new story, so there's no need to scroll back up
+  // Under the last question: the area's main button again, so there's no need to scroll back up
   const more = document.createElement("li");
   more.className = "quiz-more";
   const moreButton = document.createElement("button");
   moreButton.type = "button";
-  moreButton.textContent = "Write a new story";
+  moreButton.textContent = moreLabel;
   moreButton.addEventListener("click", function () {
-    storyButton.click();
-    storyStatus.scrollIntoView({ behavior: "smooth", block: "center" });
+    area.button.click();
+    area.status.scrollIntoView({ behavior: "smooth", block: "center" });
   });
   more.append(moreButton);
-  storyQuizList.append(more);
+  area.list.append(more);
 }
 
-// Show the saved story of the chosen language (or nothing), when the language changes
+function showStoryQuestions(story) {
+  showStoryCards(storySteps(story), storyQuiz, "Write a new story", false);
+}
+
+// When the language changes: Practice shows that language's newest story,
+// Review's old questions go, and History lists that language's stories
 function showStoryForLanguage() {
-  showSeasonHeader(); // It names the language
+  showSeasonHeader();
   if (storyLanguageShown === myLanguage) return;
   storyLanguageShown = myLanguage;
   storyView.innerHTML = "";
@@ -6620,12 +6665,13 @@ function showStoryForLanguage() {
   showQuizStatus(storyBeingWritten && storyBeingWritten !== myLanguage
     ? "Still writing the " + languageLabel(storyBeingWritten) + " story…" : "", storyQuiz);
   storyButton.disabled = Boolean(storyBeingWritten);
-  const story = seasonStories[myLanguage];
-  if (story && story.format === STORY_FORMAT) showStory(story);
+  storyShown = newestStory(myLanguage);
+  if (storyShown) showStory(storyShown);
+  storyReviewList.innerHTML = "";
+  showQuizStatus("", storyReviewQuiz);
+  drawStoryLevelFilters();
+  showStoryHistory();
 }
-// Language changes are noticed in clearPracticeIfEntryChanged, which can run before this part is read
-window.showStoryForLanguage = showStoryForLanguage;
-
 storyButton.addEventListener("click", async function () {
   if (!myLanguage) {
     showQuizStatus("Choose a language at the top first.", storyQuiz);
@@ -6646,23 +6692,16 @@ storyButton.addEventListener("click", async function () {
     STORY_MOODS[mood].label.toLowerCase() + " " + level + " " + seasonToday() + " story…", storyQuiz);
   try {
     const story = await askForStory(language, level, mood);
-    // The old story's pictures aren't needed any more
-    const old = seasonStories[language];
-    if (old && old.scenes) {
-      old.scenes.forEach(function (scene, index) {
-        const key = pictureKey(old, index);
-        removeAudioFile(key);
-        const link = storyPictures.get(key);
-        if (link && link !== "failed") URL.revokeObjectURL(link);
-        storyPictures.delete(key);
-      });
-    }
-    seasonStories[language] = story;
-    save("seasonStories", seasonStories, true);
+    // Every story is kept (History and Review use them), with its pictures
+    storyHistory.push(story);
+    save("storyHistory", storyHistory, true);
     storyBeingWritten = null;
     storyButton.disabled = false;
     if (language === myLanguage) {
+      storyShown = story;
       showStory(story);
+      drawStoryLevelFilters();
+      showStoryHistory();
     } else {
       showQuizStatus("", storyQuiz); // Clears "Still writing the … story"
       drawStoryPictures(story); // Ready for when you switch back to that language
@@ -6670,10 +6709,197 @@ storyButton.addEventListener("click", async function () {
   } catch (error) {
     storyBeingWritten = null;
     storyButton.disabled = false;
-    if (language === myLanguage) showQuizStatus(error.message, storyQuiz);
+    if (language === myLanguage) {
+      showQuizStatus(error.message, storyQuiz);
+      if (storyShown) showStory(storyShown); // Keep the story you had
+    }
   }
 });
 
+
+// ----- Level filter (shared by Review and History) -----
+// "All" or one level. Only levels that have stories in this language are offered, with their count.
+let storyLevelFilter = "all";
+
+function storiesInLanguage() {
+  return storyHistory.filter(function (story) { return story.language === myLanguage; });
+}
+
+function storiesForFilter() {
+  return storiesInLanguage().filter(function (story) {
+    return storyLevelFilter === "all" || story.level === storyLevelFilter;
+  });
+}
+
+function drawStoryLevelFilters() {
+  const stories = storiesInLanguage();
+  const levels = ["A1", "A2", "B1", "B2", "C1", "C2"].filter(function (level) {
+    return stories.some(function (story) { return story.level === level; });
+  });
+  if (storyLevelFilter !== "all" && !levels.includes(storyLevelFilter)) storyLevelFilter = "all";
+  document.querySelectorAll(".story-level-filter").forEach(function (row) {
+    row.innerHTML = "";
+    ["all"].concat(levels).forEach(function (level) {
+      const count = level === "all" ? stories.length
+        : stories.filter(function (story) { return story.level === level; }).length;
+      const chip = makeButton((level === "all" ? "All" : level) + " · " + count, "filter-button", function () {
+        storyLevelFilter = level;
+        drawStoryLevelFilters();
+        showStoryHistory();
+      });
+      chip.classList.toggle("selected", level === storyLevelFilter);
+      row.append(chip);
+    });
+  });
+}
+
+
+// ----- Review: questions mixed from past stories -----
+// No GPT and no new pictures: the questions saved with each story are asked again,
+// a few from each of up to REVIEW_STORIES random stories, mixed together.
+const REVIEW_STORIES = 5;
+const REVIEW_STORY_QUESTIONS = 8;
+
+const storyReviewList = document.getElementById("story-review-list");
+const storyReviewQuiz = {
+  list: storyReviewList,
+  status: document.getElementById("story-review-status"),
+  button: document.getElementById("make-story-review"),
+  score: null,
+};
+storyReviewList.quizArea = storyReviewQuiz;
+
+storyReviewQuiz.button.addEventListener("click", function () {
+  const stories = shuffled(storiesForFilter(), true).slice(0, REVIEW_STORIES);
+  if (stories.length === 0) {
+    storyReviewList.innerHTML = "";
+    showQuizStatus("No stories " + (storyLevelFilter === "all" ? "" : "at " + storyLevelFilter + " ") + "in " +
+      (myLanguage ? languageLabel(myLanguage) : "this language") + " yet. Write one in Practice first.", storyReviewQuiz);
+    return;
+  }
+  // Take the questions in turns, one story after another, so they mix
+  const piles = stories.map(function (story) { return shuffled(storySteps(story), true); });
+  const steps = [];
+  while (steps.length < REVIEW_STORY_QUESTIONS && piles.some(function (pile) { return pile.length > 0; })) {
+    piles.forEach(function (pile) {
+      if (pile.length > 0 && steps.length < REVIEW_STORY_QUESTIONS) steps.push(pile.shift());
+    });
+  }
+  stories.forEach(function (story) { drawStoryPictures(story); }); // Saved pictures (missing ones drawn once)
+  showQuizStatus((storyLevelFilter === "all" ? "All levels" : storyLevelFilter) + " · from " +
+    stories.length + (stories.length === 1 ? " story" : " stories"), storyReviewQuiz);
+  showStoryCards(shuffled(steps, true), storyReviewQuiz, "Mix again", true);
+});
+
+
+// ----- History: every past story, by level -----
+const storyHistoryList = document.getElementById("story-history-list");
+const storyHistoryEmpty = document.getElementById("story-history-empty");
+let confirmingStoryId = null; // The story waiting for "Delete it?"
+
+function showStoryHistory() {
+  storyHistoryList.innerHTML = "";
+  const stories = storiesForFilter().slice().reverse(); // Newest first
+  storyHistoryEmpty.hidden = stories.length > 0;
+  storyHistoryEmpty.textContent = "No stories " + (myLanguage ? "in " + languageLabel(myLanguage) + " " : "") +
+    "yet. Write one in Practice.";
+
+  // Grouped by level, A1 first
+  ["A1", "A2", "B1", "B2", "C1", "C2"].forEach(function (level) {
+    const group = stories.filter(function (story) { return story.level === level; });
+    if (group.length === 0) return;
+    const heading = document.createElement("h3");
+    heading.textContent = level;
+    const list = document.createElement("ul");
+    list.className = "story-history-group";
+    group.forEach(function (story) { list.append(makeHistoryRow(story)); });
+    storyHistoryList.append(heading, list);
+  });
+}
+
+// One past story: its first picture, title, "winter · eerie", and Open / Delete
+function makeHistoryRow(story) {
+  const row = document.createElement("li");
+  row.className = "story-history-row";
+  if (story === storyShown) row.classList.add("selected");
+
+  const picture = makePictureTile(story, 0, false);
+  picture.classList.add("story-thumb");
+  drawStoryPictures(story, true); // Only the saved picture: History never pays for drawing
+
+  const words = document.createElement("div");
+  words.className = "story-history-words";
+  const title = document.createElement("p");
+  title.className = "story-history-title type-reading";
+  title.textContent = story.title;
+  const about = document.createElement("p");
+  about.className = "hint story-history-about";
+  about.textContent = [story.season, STORY_MOODS[story.mood] ? STORY_MOODS[story.mood].label.toLowerCase() : ""]
+    .filter(Boolean).join(" · ");
+  words.append(title, about);
+
+  const actions = document.createElement("div");
+  actions.className = "story-history-actions";
+  if (confirmingStoryId === story.id) {
+    actions.append(
+      makeButton("Delete it?", "filter-button story-confirm-label", function () {}),
+      makeButton("Yes", "filter-button", function () { deleteStory(story); }),
+      makeButton("No", "filter-button", function () { confirmingStoryId = null; showStoryHistory(); }),
+    );
+    actions.firstChild.disabled = true;
+  } else {
+    actions.append(
+      makeButton("Open", "filter-button", function () { openStory(story); }),
+      makeButton("Delete", "filter-button", function () { confirmingStoryId = story.id; showStoryHistory(); }),
+    );
+  }
+  row.append(picture, words, actions);
+  return row;
+}
+
+// Open a past story in Practice, to read it and answer its questions again
+function openStory(story) {
+  storyShown = story;
+  showQuizStatus("", storyQuiz);
+  showStory(story);
+  showSubtab("season-panel");
+  saveView();
+  window.scrollTo({ top: document.getElementById("stories-nav").offsetTop - 8, behavior: "smooth" });
+}
+
+// Remove a story and its pictures for good
+function deleteStory(story) {
+  confirmingStoryId = null;
+  storyHistory = storyHistory.filter(function (other) { return other !== story; });
+  save("storyHistory", storyHistory);
+  story.scenes.forEach(function (scene, index) {
+    const key = pictureKey(story, index);
+    removeAudioFile(key);
+    const link = storyPictures.get(key);
+    if (link && link !== "failed") URL.revokeObjectURL(link);
+    storyPictures.delete(key);
+  });
+  if (storyShown === story) {
+    // It was in Practice: show the newest one left instead
+    storyShown = newestStory(myLanguage);
+    storyView.innerHTML = "";
+    storyQuizList.innerHTML = "";
+    if (storyShown) showStory(storyShown);
+  }
+  drawStoryLevelFilters();
+  showStoryHistory();
+}
+
+// Opening Review or History shows the latest (a new story may have been written meanwhile)
+window.whenStorySubtabShown = function (panelId) {
+  if (panelId === "story-history-panel" || panelId === "story-review-panel") {
+    drawStoryLevelFilters();
+    showStoryHistory();
+  }
+};
+
+// Language changes are noticed in clearPracticeIfEntryChanged, which can run before this part is read
+window.showStoryForLanguage = showStoryForLanguage;
 showSeasonHeader();
 showStoryForLanguage();
 
@@ -6685,8 +6911,9 @@ showStoryForLanguage();
 // The theme is left out too: it belongs to the device, so a restore never changes it
 // (and a "theme" inside an older backup is simply ignored).
 const BACKUP_KEYS = ["sentences", "audioLibrary", "myLanguage", "myLanguages", LEVEL_KEY,
-  "practiceTarget", "audioLoops", "audioSpeed", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong", "seasonStories", "storyMood"];
-// ("seasonStories" holds the story texts; their pictures stay on this device and are drawn again when missing)
+  "practiceTarget", "audioLoops", "audioSpeed", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong", "storyHistory", "seasonStories", "storyMood"];
+// ("storyHistory" holds the story texts; their pictures stay on this device and are drawn again when missing.
+//  "seasonStories" is the old format: it only exists in older backups, and is moved over after the restore)
 // ("knownWords" is the old format: it only exists in older backups, and is moved over after the restore)
 
 const backupDownload = document.getElementById("backup-download");
@@ -6851,11 +7078,13 @@ backupYes.addEventListener("click", async function () {
 // selected entry are saved quietly, so the page looks the same next time.
 function saveView() {
   const openTab = document.querySelector(".tab.active");
-  const openSubtab = document.querySelector(".subtab.active");
+  const openSubtab = document.querySelector("#study-nav .subtab.active");
+  const openStorySubtab = document.querySelector("#stories-nav .subtab.active");
   const openView = document.querySelector("#immerse-options .selected");
   save("view", {
     tab: openTab.dataset.tab,
     subtab: openSubtab.dataset.subtab,
+    storySubtab: openStorySubtab.dataset.subtab,
     immerseView: openView.dataset.view,
     filterLanguage: filterLanguage,
     audioFilterLanguage: audioFilterLanguage,
@@ -6870,9 +7099,10 @@ function restoreView() {
   if (!view) return;
 
   if (document.getElementById(view.tab)) showTab(view.tab);
-  // Only a real subtab (Seasons used to be one, and is now its own Stories tab)
-  if (document.querySelector('.subtab[data-subtab="' + view.subtab + '"]')) showSubtab(view.subtab);
+  // Study's subtab, and Stories' own (Seasons used to be a Study subtab: it opens Stories instead)
+  if (document.querySelector('#study-nav .subtab[data-subtab="' + view.subtab + '"]')) showSubtab(view.subtab);
   if (view.subtab === "season-panel") showTab("stories-tab");
+  if (document.querySelector('#stories-nav .subtab[data-subtab="' + view.storySubtab + '"]')) showSubtab(view.storySubtab);
   if (document.getElementById(view.immerseView)) showImmerseView(view.immerseView);
   filterLanguage = view.filterLanguage ?? "all";
   audioFilterLanguage = view.audioFilterLanguage ?? "all";
