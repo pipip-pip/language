@@ -5802,13 +5802,40 @@ async function askForStory(language, level, mood) {
     ? "Learner's sentences (" + language + "):\n" + ingredients.text +
       (ingredients.words.length > 0 ? "\nWords the learner is studying: " + ingredients.words.join(", ") : "")
     : "The learner has no saved sentences yet.";
+  // The same rules as Practice questions: known words, new-word help (A1-B1), gender (A1-B2),
+  // instructions in the practice language (C1-C2), no reading question at A1, and Today's focus
   const known = allKnownWords(language).slice(-300);
   const knownPart = known.length === 0 ? "" :
-    "\nWords the learner already knows (never list these in a glossary): " + known.join(", ");
-  const wordHelpPart = WORD_HELP_LEVELS.includes(level)
+    "\nWords the learner already knows (dictionary forms): " + known.join(", ") +
+    "\nPrefer the other words for the questions, and never list a known word in a glossary.";
+  const wordHelp = WORD_HELP_LEVELS.includes(level);
+  const wordHelpPart = wordHelp
     ? "glossary: the words of this scene's text that a " + level + " learner may not know and that are NOT in the " +
       "learner's sentences, each with a short simple English meaning (1-3 words). At most 5."
     : "glossary: always [].";
+  const questionGlossaryPart = wordHelp
+    ? "Each question's glossary: list the words in that question (sentence, statement, question, options) that " +
+      "are NOT in the learner's sentences. Compare dictionary forms. Each item: the word exactly as written and a " +
+      "short English meaning (1-3 words), never mentioning grammar or gender. At most 6. The learner is a " +
+      "beginner, so fill it for every question that has new words; use [] only if there are none."
+    : "Each question's glossary: always [].";
+  const genders = genderChoices({ language: language }, level);
+  const genderPart = genders.length > 0
+    ? "word_gender: the grammatical gender of word, exactly one of " + JSON.stringify(genders) + "."
+    : "word_gender: always \"\".";
+  const focus = targetWords(practiceTarget).focus;
+  const noReading = NO_READING_LEVELS.includes(level);
+  const readingPart = noReading
+    ? "reading: not used at this level: question \"\", options [], answer_index -1, explanation \"\", glossary []."
+    : "reading: one question in " + guideLanguage + " about what happens in the story (not about the pictures), " +
+      "with 3 options (4 for B1 and above) in " + language + ", answer_index = the correct one, explanation in " +
+      guideLanguage + ".";
+  const instructionsPart = IMMERSION_LEVELS.includes(level)
+    ? "instructions: short lines in " + language + " telling the learner what to do: pick = choose the picture " +
+      "that shows the sentence; match = tap a word, then its picture; truth = look at the picture, is the sentence " +
+      "true?; reading = answer about the story; order = tap the pictures in the order they happened; " +
+      "true_label and false_label = the words for true and false."
+    : "instructions: all \"\".";
 
   const answer = await askOpenai({
     model: openaiModel,
@@ -5829,7 +5856,7 @@ async function askForStory(language, level, mood) {
           "object), 1-2 sentences, with no text, signs or writing; caption = the same in at most 8 English words; " +
           "word = one concrete noun in " + language + " (dictionary form) that is clearly the main object of this " +
           "picture, a different word in every scene, a " + season + " word where possible; word_meaning = its " +
-          "English meaning (1-3 words); " + wordHelpPart + "\n" +
+          "English meaning (1-3 words); " + genderPart + " " + wordHelpPart + "\n" +
           "The " + STORY_SCENES + " pictures must look clearly different (another place, action and main object), " +
           "so a learner can tell them apart at a glance. look = one English sentence describing the main " +
           "characters' appearance and clothes, so every picture draws them the same way. title = a short title in " +
@@ -5840,10 +5867,10 @@ async function askForStory(language, level, mood) {
           "true_false: exactly 2, about the two OTHER scenes. statement = one sentence in " + language + " about the " +
           "MAIN object or action of that scene's picture. Make one true and one false; a false one swaps the main " +
           "object or action for something clearly different that is in no picture. translation = English; " +
-          "explanation in " + guideLanguage + ".\n" +
-          "reading: one question in " + guideLanguage + " about what happens in the story (not about the pictures), " +
-          "with 3 options (4 for B1 and above) in " + language + ", answer_index = the correct one, explanation in " +
-          guideLanguage + ". Every question has exactly one correct answer.",
+          "explanation in " + guideLanguage + ".\n" + readingPart + "\n" +
+          "In the questions, focus on " + focus + " where the story allows it. " + questionGlossaryPart + " " +
+          instructionsPart + "\nEvery question has exactly one correct answer. The explanations must be in " +
+          guideLanguage + ".",
       },
       { role: "user", content: ownPart + knownPart },
     ],
@@ -5868,6 +5895,7 @@ async function askForStory(language, level, mood) {
                   caption: { type: "string" },
                   word: { type: "string" },
                   word_meaning: { type: "string" },
+                  word_gender: { type: "string" },
                   glossary: {
                     type: "array",
                     items: {
@@ -5878,7 +5906,7 @@ async function askForStory(language, level, mood) {
                     },
                   },
                 },
-                required: ["text", "translation", "picture", "caption", "word", "word_meaning", "glossary"],
+                required: ["text", "translation", "picture", "caption", "word", "word_meaning", "word_gender", "glossary"],
                 additionalProperties: false,
               },
             },
@@ -5891,8 +5919,17 @@ async function askForStory(language, level, mood) {
                   translation: { type: "string" },
                   scene: { type: "integer" },
                   explanation: { type: "string" },
+                  glossary: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: { word: { type: "string" }, meaning: { type: "string" } },
+                      required: ["word", "meaning"],
+                      additionalProperties: false,
+                    },
+                  },
                 },
-                required: ["sentence", "translation", "scene", "explanation"],
+                required: ["sentence", "translation", "scene", "explanation", "glossary"],
                 additionalProperties: false,
               },
             },
@@ -5906,8 +5943,17 @@ async function askForStory(language, level, mood) {
                   translation: { type: "string" },
                   is_true: { type: "boolean" },
                   explanation: { type: "string" },
+                  glossary: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: { word: { type: "string" }, meaning: { type: "string" } },
+                      required: ["word", "meaning"],
+                      additionalProperties: false,
+                    },
+                  },
                 },
-                required: ["scene", "statement", "translation", "is_true", "explanation"],
+                required: ["scene", "statement", "translation", "is_true", "explanation", "glossary"],
                 additionalProperties: false,
               },
             },
@@ -5918,12 +5964,32 @@ async function askForStory(language, level, mood) {
                 options: { type: "array", items: { type: "string" } },
                 answer_index: { type: "integer" },
                 explanation: { type: "string" },
+                glossary: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: { word: { type: "string" }, meaning: { type: "string" } },
+                    required: ["word", "meaning"],
+                    additionalProperties: false,
+                  },
+                },
               },
-              required: ["question", "options", "answer_index", "explanation"],
+              required: ["question", "options", "answer_index", "explanation", "glossary"],
+              additionalProperties: false,
+            },
+            // C1-C2 only: what to do, in the practice language (like Practice)
+            instructions: {
+              type: "object",
+              properties: {
+                pick: { type: "string" }, match: { type: "string" }, truth: { type: "string" },
+                reading: { type: "string" }, order: { type: "string" },
+                true_label: { type: "string" }, false_label: { type: "string" },
+              },
+              required: ["pick", "match", "truth", "reading", "order", "true_label", "false_label"],
               additionalProperties: false,
             },
           },
-          required: ["title", "look", "scenes", "picture_questions", "true_false", "reading"],
+          required: ["title", "look", "scenes", "picture_questions", "true_false", "reading", "instructions"],
           additionalProperties: false,
         },
       },
@@ -5936,7 +6002,16 @@ async function askForStory(language, level, mood) {
     return scene.text.trim() && scene.picture.trim();
   }).slice(0, STORY_SCENES);
   if (story.scenes.length < 3) throw new Error("GPT's story couldn't be used. Please try again.");
-  if (!WORD_HELP_LEVELS.includes(level)) story.scenes.forEach(function (scene) { scene.glossary = []; });
+  // New-word help only at A1-B1, like Practice
+  if (!WORD_HELP_LEVELS.includes(level)) {
+    story.scenes.forEach(function (scene) { scene.glossary = []; });
+    story.picture_questions.concat(story.true_false, [story.reading]).forEach(function (item) { item.glossary = []; });
+  }
+  // A gender only counts if it's one of this language's genders at this level (genders: see above)
+  story.scenes.forEach(function (scene) {
+    scene.word_gender = (scene.word_gender || "").toLowerCase();
+    if (!genders.includes(scene.word_gender)) scene.word_gender = "";
+  });
   const sceneCount = story.scenes.length;
   // GPT counts scenes from 1; the app counts from 0
   const realScene = function (item) {
@@ -5946,9 +6021,12 @@ async function askForStory(language, level, mood) {
   story.picture_questions = story.picture_questions.filter(realScene).slice(0, 2);
   story.true_false = story.true_false.filter(realScene).slice(0, 2);
   const reading = story.reading;
-  if (!(reading.options.length >= 2 && reading.answer_index >= 0 && reading.answer_index < reading.options.length)) {
-    story.reading = null;
+  if (NO_READING_LEVELS.includes(level) || !(reading.options.length >= 2 && reading.answer_index >= 0 &&
+    reading.answer_index < reading.options.length)) {
+    story.reading = null; // No reading question at A1 (like Practice), or GPT's can't be used
   }
+  // Instructions in the practice language only at C1-C2; below that the fixed English lines are used
+  if (!IMMERSION_LEVELS.includes(level)) story.instructions = null;
 
   story.id = "story-" + Date.now();
   story.language = language;
@@ -6213,18 +6291,7 @@ function showStory(story) {
     );
     words.append(text, tools, english);
 
-    if (scene.glossary && scene.glossary.length > 0) {
-      const glossary = document.createElement("p");
-      glossary.className = "quiz-glossary";
-      glossary.append("New words: ");
-      scene.glossary.forEach(function (item, number) {
-        if (number > 0) glossary.append(" · ");
-        const word = document.createElement("b");
-        word.textContent = item.word;
-        glossary.append(word, " – " + item.meaning);
-      });
-      words.append(glossary);
-    }
+    appendGlossary(words, scene.glossary);
 
     card.append(makePictureTile(story, index, false), words);
     details.append(card);
@@ -6269,6 +6336,21 @@ function makeStoryCard(number, instruction) {
   return card;
 }
 
+// "New words: śnieg – snow · …" (A1-B1), the same box as in Practice
+function appendGlossary(parent, glossary) {
+  if (!glossary || glossary.length === 0) return;
+  const words = document.createElement("p");
+  words.className = "quiz-glossary";
+  words.append("New words: ");
+  glossary.forEach(function (item, number) {
+    if (number > 0) words.append(" · ");
+    const word = document.createElement("b");
+    word.textContent = item.word;
+    words.append(word, " – " + item.meaning);
+  });
+  parent.append(words);
+}
+
 function storyPassage(card, text) {
   const passage = document.createElement("p");
   passage.className = "quiz-passage";
@@ -6279,6 +6361,7 @@ function storyPassage(card, text) {
 // Picture pick: read a sentence, tap the picture it describes
 function makePicturePick(card, story, question) {
   storyPassage(card, question.sentence);
+  appendGlossary(card, question.glossary);
   const grid = document.createElement("div");
   grid.className = "story-picture-grid";
   shuffled(story.scenes.map(function (scene, index) { return index; }), true).forEach(function (index) {
@@ -6302,10 +6385,14 @@ function makeTrueFalse(card, story, question) {
   tile.classList.add("story-picture-single");
   card.append(tile);
   storyPassage(card, question.statement);
+  appendGlossary(card, question.glossary);
   const options = document.createElement("div");
   options.className = "quiz-options";
+  // C1-C2: "true" and "false" in the practice language, like the instructions
+  const labels = story.instructions && story.instructions.true_label && story.instructions.false_label
+    ? [story.instructions.true_label, story.instructions.false_label] : ["True", "False"];
   [true, false].forEach(function (value) {
-    const button = makeButton(value ? "True" : "False", "filter-button quiz-option", function () {
+    const button = makeButton(value ? labels[0] : labels[1], "filter-button quiz-option", function () {
       options.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
       const correct = value === question.is_true;
       button.classList.add(correct ? "right" : "wrong");
@@ -6433,6 +6520,30 @@ function makeStoryOrder(card, story) {
   card.append(grid, check);
 }
 
+// Gender (like Practice): the noun of one picture, and this language's genders in the Grammar Lens colours
+function makeStoryGender(card, story, sceneIndex) {
+  const scene = story.scenes[sceneIndex];
+  const tile = makePictureTile(story, sceneIndex, false);
+  tile.classList.add("story-picture-single");
+  card.append(tile);
+  storyPassage(card, scene.word);
+  const genders = genderChoices(story, story.level);
+  makeChoiceQuestion(card, { type: "gender", options: genders, answer_index: genders.indexOf(scene.word_gender),
+    explanation: scene.word + " (" + scene.word_meaning + ") is " + scene.word_gender + ".", translation: "",
+    also_correct: [] });
+}
+
+// Practice's gender rule: A1-A2 always one gender question, B1-B2 sometimes, C1-C2 and
+// languages without genders never. Returns the scene to ask about, or -1.
+function storyGenderScene(story) {
+  if (genderChoices(story, story.level).length === 0) return -1;
+  const usable = story.scenes.map(function (scene, index) { return scene.word_gender ? index : -1; })
+    .filter(function (index) { return index >= 0; });
+  if (usable.length === 0) return -1;
+  if (!ONE_GENDER_LEVELS.includes(story.level) && Math.random() < 0.5) return -1;
+  return usable[Math.floor(Math.random() * usable.length)];
+}
+
 // The questions, in an order that mixes the kinds: pick, match, true/false, reading, pick, true/false, order
 function showStoryQuestions(story) {
   storyQuizList.innerHTML = "";
@@ -6441,6 +6552,8 @@ function showStoryQuestions(story) {
   const truths = story.true_false.slice();
   if (picks.length > 0) steps.push(["pick", picks.shift()]);
   steps.push(["match"]);
+  const genderScene = storyGenderScene(story);
+  if (genderScene >= 0) steps.push(["gender", genderScene]);
   if (truths.length > 0) steps.push(["truth", truths.shift()]);
   if (story.reading) steps.push(["reading", story.reading]);
   if (picks.length > 0) steps.push(["pick", picks.shift()]);
@@ -6448,13 +6561,20 @@ function showStoryQuestions(story) {
   steps.push(["order"]);
 
   storyQuiz.score = { answered: 0, correct: 0, total: steps.length };
-  const instructions = {
+  // Fixed English lines at A1-B2 (never in the wrong language); at C1-C2 GPT's, in the practice language
+  const english = {
     pick: "Which picture shows this?",
     match: "Tap a word, then its picture.",
     truth: "Look at the picture. Is it true?",
     reading: "Answer about the story.",
     order: "Tap the pictures in the order they happened.",
+    gender: QUESTION_INSTRUCTIONS.gender,
   };
+  const instructions = {};
+  Object.keys(english).forEach(function (kind) {
+    const own = story.instructions && story.instructions[kind];
+    instructions[kind] = own && own.trim() ? own : english[kind];
+  });
 
   steps.forEach(function (step, index) {
     const card = makeStoryCard(index + 1, instructions[step[0]]);
@@ -6463,12 +6583,14 @@ function showStoryQuestions(story) {
     if (step[0] === "match") makePictureMatch(card, story);
     if (step[0] === "truth") makeTrueFalse(card, story, step[1]);
     if (step[0] === "order") makeStoryOrder(card, story);
+    if (step[0] === "gender") makeStoryGender(card, story, step[1]);
     if (step[0] === "reading") {
       const reading = step[1];
       const question = document.createElement("p");
       question.className = "quiz-question";
       question.textContent = reading.question;
       card.append(question);
+      appendGlossary(card, reading.glossary);
       makeChoiceQuestion(card, { type: "reading", options: reading.options, answer_index: reading.answer_index,
         explanation: reading.explanation, translation: "", also_correct: [] });
     }
