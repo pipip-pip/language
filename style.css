@@ -4852,31 +4852,18 @@ button[aria-disabled="true"] {
   }
 }
 
-/* The chosen topic's name with Dialogue and Read under it, centred */
-#topic-actions {
-  margin-top: 4px;
-  text-align: center;
-}
-
+/* The chosen topic's name (a heading, like "Questions" in Practice) with Dialogue and Read
+   under it on the left, like "Let's go" */
 .topic-buttons {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
-  gap: 10px;
+  gap: 6px;
 }
 
-/* "Get today's read": centred under the level, like the other Explore buttons */
+/* "Get today's read" has no heading above it, so it gets the same 18px gap under the level
+   chips as "Mix it up" in Review */
 #make-today {
-  display: block;
-  margin: 22px auto 0;
-}
-
-/* The text and questions start under a thin line, so they never look stuck to the buttons
-   when they scroll up to them */
-#explore-map-panel .panel-scroll,
-#explore-today-panel .panel-scroll {
   margin-top: 18px;
-  border-top: 1px solid var(--line);
 }
 
 .piece-quiz,
