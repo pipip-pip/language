@@ -60,7 +60,7 @@
   <!-- ===== Navigation bar: always visible, switches between the pages ===== -->
   <nav id="main-nav">
     <button type="button" class="tab active" data-tab="study-tab">Study</button>
-    <button type="button" class="tab" data-tab="stories-tab">Stories</button>
+    <button type="button" class="tab" data-tab="stories-tab">Explore</button>
     <button type="button" class="tab" data-tab="sentences-tab">Sentences</button>
     <button type="button" class="tab" data-tab="audios-tab">Audio</button>
     <button type="button" class="tab" data-tab="settings-tab">Settings</button>
@@ -237,7 +237,8 @@
     </section>
   </main>
 
-  <!-- ===== Stories tab: an illustrated story about today's season and a mood, then picture questions ===== -->
+  <!-- ===== Explore tab: a topic map, dialogues and a daily read, for meeting new words =====
+       (its id is still "stories-tab", from when it held illustrated stories) -->
   <main id="stories-tab" hidden>
     <!-- The same language button as at the top of Study, in the same place.
          Both change the one language of the whole app, so they always show the same one. -->
@@ -246,21 +247,21 @@
       <ul class="dropdown-menu" id="stories-language-menu"></ul>
     </div>
 
-    <!-- Smaller tabs inside Stories: Practice (a new story), Review (questions from past stories),
-         History (all past stories, by level). They work like the subtabs in Study. -->
+    <!-- Smaller tabs inside Explore: Map (pick a topic), Today (one read a day),
+         Review (questions from past texts), History (everything, by level). They work like the subtabs in Study. -->
     <nav id="stories-nav" class="subtab-nav">
-      <button type="button" class="subtab active" data-subtab="season-panel">Practice</button>
+      <button type="button" class="subtab active" data-subtab="explore-map-panel">Map</button>
+      <button type="button" class="subtab" data-subtab="explore-today-panel">Today</button>
       <button type="button" class="subtab" data-subtab="story-review-panel">Review</button>
       <button type="button" class="subtab" data-subtab="story-history-panel">History</button>
     </nav>
 
-    <!-- Practice: a short illustrated story about today's season, then picture questions -->
-    <section class="box" id="season-panel">
-      <h2 id="season-title">Season Story</h2>
-      <p class="hint">A short story at your level, in the mood you choose, with pictures, using words from your entries. Read it, then answer picture questions.</p>
-      <h3>Mood</h3>
-      <div id="story-mood"></div>
+    <!-- Map: the 13 topics as tiles. Tap one, then Dialogue or Read. -->
+    <section class="box" id="explore-map-panel">
+      <h2>Topic map</h2>
+      <p class="hint">Each tile is a topic. The fuller its bar, the more words you've met there. Tap a topic for a dialogue or a short read at your level, full of new words.</p>
 
+      <!-- The same level as everywhere else: all pickers change one shared level -->
       <h3>How Deep Today?</h3>
       <div class="level-picker">
         <button class="level" data-level="A1">A1</button>
@@ -271,19 +272,51 @@
         <button class="level" data-level="C2">C2</button>
       </div>
 
-      <button type="button" id="make-story">Write a story</button>
+      <div id="topic-map"></div>
+
+      <!-- Shown once a topic is tapped -->
+      <div id="topic-actions" hidden>
+        <h3 id="topic-chosen"></h3>
+        <div class="topic-buttons">
+          <button type="button" id="make-dialogue">Dialogue</button>
+          <button type="button" id="make-read">Read</button>
+        </div>
+      </div>
+
       <div class="panel-scroll">
-      <p id="story-status" class="hint status-line" hidden></p>
-      <div id="story-view"></div>
-      <ol id="story-quiz"></ol>
+      <p id="map-status" class="hint status-line" hidden></p>
+      <div id="map-view"></div>
+      <ol id="map-quiz" class="piece-quiz"></ol>
       </div>
     </section>
 
-    <!-- Review: questions from the stories you've already read (no new GPT or pictures needed) -->
+    <!-- Today: one short read a day, on a topic you've met little, in a different style each time -->
+    <section class="box" id="explore-today-panel" hidden>
+      <h2>Today's read</h2>
+      <p class="hint">One short text a day, on a topic you've met little so far, in a different style each time: news, a menu, an email, a recipe…</p>
+      <h3>How Deep Today?</h3>
+      <div class="level-picker">
+        <button class="level" data-level="A1">A1</button>
+        <button class="level" data-level="A2">A2</button>
+        <button class="level" data-level="B1">B1</button>
+        <button class="level" data-level="B2">B2</button>
+        <button class="level" data-level="C1">C1</button>
+        <button class="level" data-level="C2">C2</button>
+      </div>
+
+      <button type="button" id="make-today">Get today's read</button>
+      <div class="panel-scroll">
+      <p id="today-status" class="hint status-line" hidden></p>
+      <div id="today-view"></div>
+      <ol id="today-quiz" class="piece-quiz"></ol>
+      </div>
+    </section>
+
+    <!-- Review: questions from the texts you've already read (no GPT needed) -->
     <section class="box" id="story-review-panel" hidden>
       <h2>Review</h2>
-      <p class="hint">Mixed questions from your past stories in this language.</p>
-      <!-- The same level as Practice and Study's Review: all pickers change one shared level -->
+      <p class="hint">Mixed questions from your past dialogues, reads and stories in this language.</p>
+      <!-- The same level as everywhere else: all pickers change one shared level -->
       <h3>How Deep Today?</h3>
       <div class="level-picker">
         <button class="level" data-level="A1">A1</button>
@@ -301,12 +334,16 @@
       </div>
     </section>
 
-    <!-- History: every story written in this language, grouped by level -->
+    <!-- History: every dialogue, read and old story in this language, grouped by level.
+         An opened one shows above the list. -->
     <section class="box" id="story-history-panel" hidden>
       <h2>History</h2>
       <!-- Filter buttons: All, then one per level (like the filters in Sentences and Audio) -->
       <div id="story-history-filter"></div>
       <div class="panel-scroll">
+      <p id="history-status" class="hint status-line" hidden></p>
+      <div id="history-view"></div>
+      <ol id="history-quiz" class="piece-quiz"></ol>
       <p id="story-history-empty" class="hint" hidden></p>
       <div id="story-history-list"></div>
       </div>

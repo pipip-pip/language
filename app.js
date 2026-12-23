@@ -4220,6 +4220,8 @@ function allKnownWords(language) {
       (knownByEntry[entry.id] || []).forEach(function (key) { words.add(key); });
     }
   });
+  // Words marked as known in Explore's dialogues and reads (that part of the file is read later)
+  if (window.exploreKnownWords) window.exploreKnownWords(language).forEach(function (key) { words.add(key); });
   return Array.from(words);
 }
 
@@ -5396,7 +5398,10 @@ function markAnswer(card, correct, explanation, translation) {
   score.answered++;
   if (correct) score.correct++;
   if (score.answered === score.total) {
-    showQuizStatus("Done: " + score.correct + " / " + score.total + " correct. Press the button below for new ones.", area);
+    // Explore's Today and History have no button under the questions
+    const hasButton = area.more !== null;
+    showQuizStatus("Done: " + score.correct + " / " + score.total + " correct." +
+      (hasButton ? " Press the button below for new ones." : ""), area);
   }
 }
 
@@ -5696,86 +5701,42 @@ reviewQuiz.button.addEventListener("click", async function () {
 });
 
 
-// ===== Seasons: an illustrated story about today's season, then picture questions =====
-// GPT writes a short story (4 scenes) set in the season of today's date, at the chosen level,
-// using words from your entries. OpenAI then draws one picture per scene. The questions are
-// all about the pictures: pick the right one, match words to them, true or false, and put
-// them in story order. The last story of each language is saved (seasonStories), and its
-// pictures are kept in the same browser storage as the sound files, so nothing is paid for twice.
+// ===== Explore: a topic map, dialogues and a daily read =====
+// The Explore tab (it used to be Stories) is for meeting NEW words and topics at your level.
+// - Map: the 13 topics as tiles, with a bar for how many words you've met in each.
+//   Tap one, then Dialogue or Read, and GPT writes one about that topic.
+// - Today: one short read a day, on a topic you've met little, in a changing style (a menu, an email…).
+// - Review: questions again from what you've already read. History: everything, by level.
+// There are no pictures and no voices (neither worked well enough). Everything is kept in
+// "storyHistory" (named from when there were only stories); the old illustrated stories stay there
+// and open as text.
 
-// Months 0-11 → season (northern half of the world, like Europe)
-const SEASON_OF_MONTH = ["winter", "winter", "spring", "spring", "spring", "summer",
-  "summer", "summer", "autumn", "autumn", "autumn", "winter"];
+const EXPLORE_TOPICS = Object.keys(TOPIC_EXAMPLES); // Food, Travel, Work, … (from topics.js)
+const TOPIC_FULL = 60;  // This many words met in a topic fills its bar
+const PIECE_FORMAT = 1; // Raise this if the saved dialogue/read shape ever changes
+const STORY_FORMAT = 1; // The old illustrated stories
 
-// The look of the pictures in each season (the same calm drawing style every time)
-const SEASON_PICTURE_LIGHT = {
-  winter: "a snowy winter day, cool blue light and warm glowing windows",
-  spring: "a fresh spring day, blossoms and soft green light",
-  summer: "a bright summer day, warm sunshine and long soft shadows",
-  autumn: "a golden autumn day, falling leaves and soft amber light",
+// The styles a read can come in. topics: the topics it suits (no list = every topic)
+const READ_FORMATS = {
+  news: { label: "Local news", ask: "a short local news item with a headline" },
+  email: { label: "Email", ask: "an email from a friend; title = the subject line; from = the friend's first name" },
+  notice: { label: "Notice", ask: "a notice on a wall in a building, shop, school or station" },
+  advert: { label: "Advert", ask: "a small advert for a shop, service or event" },
+  blog: { label: "Blog post", ask: "a short personal blog post" },
+  menu: { label: "Menu", ask: "a menu or price list; one dish or item per line, with a short description and a price",
+    topics: ["Food", "Shopping", "Travel", "Hobbies"] },
+  recipe: { label: "Recipe", ask: "a simple recipe or how-to; title = what it makes; one step per line",
+    topics: ["Food", "Health", "Home", "Hobbies"] },
+  weather: { label: "Weather", ask: "a weather report or forecast", topics: ["Nature", "Travel", "Time"] },
+  postcard: { label: "Postcard", ask: "a postcard from someone on a trip or a day out; from = the sender's first name",
+    topics: ["Travel", "Nature", "Family", "Hobbies", "Feelings"] },
 };
 
-// The moods to choose from: how the story feels (for GPT) and how the pictures look (for the illustrator)
-const STORY_MOODS = {
-  relaxing: { label: "Relaxing", story: "slow, calm and peaceful; nothing bad happens",
-    picture: "peaceful and quiet, soft gentle light" },
-  cosy: { label: "Cosy", story: "warm and homely, with comfort, good food and kind people",
-    picture: "warm and cosy, glowing indoor light" },
-  eerie: { label: "Eerie", story: "quietly spooky and strange, with odd sounds and shadows, but never violent, " +
-    "gory or truly frightening, and the strangeness is explained or left gently open at the end",
-    picture: "eerie and uncanny, mist, long shadows and dim moody light, never gory or scary-faced" },
-  mysterious: { label: "Mysterious", story: "a small puzzle or secret that is solved at the end",
-    picture: "mysterious, half-hidden details and soft shadows" },
-  funny: { label: "Funny", story: "light and funny, with a silly mix-up and a happy ending",
-    picture: "playful and comic, expressive characters" },
-  adventure: { label: "Adventure", story: "an exciting little adventure or trip with a happy ending",
-    picture: "lively and adventurous, wide open views" },
-  romantic: { label: "Romantic", story: "gentle and romantic, a sweet meeting or date",
-    picture: "soft romantic glow" },
-  nostalgic: { label: "Nostalgic", story: "wistful and nostalgic, remembering the past with a smile",
-    picture: "faded, nostalgic tones like an old photograph" },
-};
-let storyMood = loadSaved("storyMood", "relaxing");
-if (!STORY_MOODS[storyMood]) storyMood = "relaxing";
+// How long a text is at each level
+const DIALOGUE_LINES = { A1: "6-8", A2: "6-8", B1: "8-10", B2: "8-12", C1: "10-14", C2: "10-14" };
+const READ_WORDS = { A1: "50-80", A2: "70-110", B1: "110-160", B2: "150-210", C1: "200-260", C2: "200-260" };
 
-// The mood chips, made from STORY_MOODS (the same look as Today's focus in Practice)
-const moodPicker = document.getElementById("story-mood");
-Object.keys(STORY_MOODS).forEach(function (mood) {
-  const chip = makeButton(STORY_MOODS[mood].label, "filter-button", function () {
-    storyMood = mood;
-    save("storyMood", storyMood);
-    showStoryMood();
-  });
-  chip.dataset.mood = mood;
-  moodPicker.append(chip);
-});
-
-function showStoryMood() {
-  moodPicker.querySelectorAll(".filter-button").forEach(function (chip) {
-    chip.classList.toggle("selected", chip.dataset.mood === storyMood);
-  });
-}
-showStoryMood();
-
-// The picture models, best value first. Some accounts can't use the newer ones yet
-// (OpenAI asks you to verify your organisation first), so the next one is tried instead.
-const IMAGE_MODELS = ["gpt-image-1-mini", "gpt-image-1.5", "gpt-image-1", "dall-e-3"];
-let workingImageModel = null; // The first model that worked, so the others aren't tried again
-const droppedPictureSettings = {}; // model → settings it said it doesn't know, so they're left out next time
-
-const STORY_SCENES = 4;
-const STORY_FORMAT = 1; // Raise this if the saved story's shape ever changes
-
-const storyButton = document.getElementById("make-story");
-const storyStatus = document.getElementById("story-status");
-const storyView = document.getElementById("story-view");
-const storyQuizList = document.getElementById("story-quiz");
-
-// The questions use the same scoring as Practice and Review (see markAnswer)
-const storyQuiz = { list: storyQuizList, status: storyStatus, button: storyButton, score: null };
-storyQuizList.quizArea = storyQuiz;
-
-// Every story ever written, oldest first: [{ id, language, level, mood, season, date, title, look, scenes, … }]
+// Everything read so far, oldest first: stories (old), dialogues and reads
 // (Before History existed only the last story per language was kept, in "seasonStories": it's moved over once.)
 let storyHistory = loadSaved("storyHistory", null);
 if (!Array.isArray(storyHistory)) {
@@ -5785,88 +5746,240 @@ if (!Array.isArray(storyHistory)) {
   save("storyHistory", storyHistory, true);
   save("seasonStories", null, true);
 }
+save("storyMood", null, true); // Moods were only for the illustrated stories
 
-// The newest story in a language (or null)
-function newestStory(language) {
-  for (let index = storyHistory.length - 1; index >= 0; index--) {
-    if (storyHistory[index].language === language) return storyHistory[index];
+// "story" (old), "dialogue" or "read"
+function pieceKind(piece) {
+  return piece.kind || "story";
+}
+
+function piecesInLanguage(language) {
+  return storyHistory.filter(function (piece) { return piece.language === language; });
+}
+
+// The new words of a piece: { word, base, meaning, gender, line }. Old stories had one word per scene.
+function pieceWords(piece) {
+  if (pieceKind(piece) === "story") {
+    return piece.scenes.filter(function (scene) { return scene.word; }).map(function (scene) {
+      return { word: scene.word, base: scene.word, meaning: scene.word_meaning, gender: scene.word_gender || "", line: -1 };
+    });
   }
-  return null;
+  return piece.new_words;
 }
 
-let storyLanguageShown = null; // The language whose story is on screen
-let storyShown = null;         // The story in Practice (the newest, or one opened from History)
-let storyBeingWritten = null;  // The language a story is being written for (or null)
-
-// Pictures that are ready: picture key → a link the <img> can show, or "failed"
-const storyPictures = new Map();
-
-function seasonToday() {
-  return SEASON_OF_MONTH[new Date().getMonth()];
+// Old stories had one reading question (or none); dialogues and reads have a list
+function pieceReadings(piece) {
+  if (pieceKind(piece) === "story") return piece.reading ? [piece.reading] : [];
+  return piece.reading;
 }
 
-// "22 December"
-function dayAndMonth(date) {
-  return date.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+// ----- Known words -----
+// A word marked as known in Explore is kept with the other known words (knownByEntry),
+// under the piece's id, so Practice and Explore both avoid it from then on.
+function isPieceWordKnown(piece, item) {
+  return (knownByEntry[piece.id] || []).includes(knownKey(item));
 }
 
-function capitalised(word) {
-  return word.charAt(0).toUpperCase() + word.slice(1);
+function togglePieceWord(piece, item) {
+  const list = knownByEntry[piece.id] || [];
+  const key = knownKey(item);
+  knownByEntry[piece.id] = list.includes(key)
+    ? list.filter(function (other) { return other !== key; })
+    : list.concat(key);
+  if (knownByEntry[piece.id].length === 0) delete knownByEntry[piece.id];
+  save("knownByEntry", knownByEntry, true);
 }
 
-// The box title ("Winter Story"). No date is shown (owner's choice): the season says enough.
-function showSeasonHeader() {
-  document.getElementById("season-title").textContent = capitalised(seasonToday()) + " Story";
+// allKnownWords (in Word Focus) asks this for the words known in Explore
+window.exploreKnownWords = function (language) {
+  const words = [];
+  piecesInLanguage(language).forEach(function (piece) { words.push(...(knownByEntry[piece.id] || [])); });
+  return words;
+};
+
+// Where a word is in a text (not inside a longer word), or -1
+function findWord(text, word) {
+  if (!word) return -1;
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  try {
+    const match = new RegExp("(?<![\\p{L}\\p{N}])" + escaped + "(?![\\p{L}\\p{N}])", "iu").exec(text);
+    if (match) return match.index;
+  } catch {
+    // An older browser without these patterns: the plain search below
+  }
+  return text.toLocaleLowerCase().indexOf(word.toLocaleLowerCase());
 }
 
-// Where the picture of one scene is kept, e.g. "story-1734…#pic2"
-function pictureKey(story, sceneIndex) {
-  return story.id + "#pic" + (sceneIndex + 1);
+
+// ----- The topic map -----
+// Words met in each topic: the new words of the dialogues and reads about it, plus the words
+// (from Word Focus) of your own sentences on that topic
+function topicWordCounts(language) {
+  const sets = {};
+  EXPLORE_TOPICS.forEach(function (topic) { sets[topic] = new Set(); });
+  piecesInLanguage(language).forEach(function (piece) {
+    if (!sets[piece.topic]) return;
+    pieceWords(piece).forEach(function (item) { sets[piece.topic].add(knownKey(item)); });
+  });
+  sentences.forEach(function (entry) {
+    if (entry.language !== language || !entry.words || !entry.words.list) return;
+    (entry.topics || []).forEach(function (topic) {
+      if (!sets[topic]) return;
+      entry.words.list.forEach(function (item) { sets[topic].add(knownKey(item)); });
+    });
+  });
+  const counts = {};
+  EXPLORE_TOPICS.forEach(function (topic) { counts[topic] = sets[topic].size; });
+  return counts;
 }
 
-// ----- Asking GPT for the story -----
-async function askForStory(language, level, mood) {
-  const season = seasonToday();
+// The topics with the fewest words first (topics with the same number in a random order)
+function topicsByFewestWords(counts) {
+  return shuffled(EXPLORE_TOPICS, true).sort(function (a, b) { return counts[a] - counts[b]; });
+}
+
+const topicMap = document.getElementById("topic-map");
+const topicActions = document.getElementById("topic-actions");
+const topicChosenName = document.getElementById("topic-chosen");
+const dialogueButton = document.getElementById("make-dialogue");
+const readButton = document.getElementById("make-read");
+let chosenTopic = null;
+
+function drawTopicMap() {
+  const counts = topicWordCounts(myLanguage);
+  // "Try next": the topic you've met least (the first one in the list, so it doesn't jump around)
+  const fewest = Math.min(...EXPLORE_TOPICS.map(function (topic) { return counts[topic]; }));
+  const next = EXPLORE_TOPICS.find(function (topic) { return counts[topic] === fewest; });
+  topicMap.innerHTML = "";
+  EXPLORE_TOPICS.forEach(function (topic) {
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.className = "topic-tile";
+    tile.classList.toggle("untouched", counts[topic] === 0);
+    tile.classList.toggle("selected", topic === chosenTopic);
+    tile.setAttribute("aria-pressed", topic === chosenTopic);
+
+    const name = document.createElement("span");
+    name.className = "topic-tile-name";
+    name.textContent = topic;
+    const bar = document.createElement("span");
+    bar.className = "topic-bar";
+    const fill = document.createElement("span");
+    fill.className = "topic-bar-fill";
+    fill.style.width = Math.min(100, Math.round(counts[topic] / TOPIC_FULL * 100)) + "%";
+    bar.append(fill);
+    const count = document.createElement("span");
+    count.className = "topic-tile-count type-meta";
+    count.textContent = counts[topic] === 0 ? "Not explored yet"
+      : counts[topic] + (counts[topic] === 1 ? " word" : " words");
+    tile.append(name, bar, count);
+    if (topic === next) {
+      const badge = document.createElement("span");
+      badge.className = "topic-next";
+      badge.textContent = "Try next";
+      tile.append(badge);
+    }
+    tile.addEventListener("click", function () { chooseTopic(topic); });
+    topicMap.append(tile);
+  });
+}
+
+// Tap a tile: its name and the Dialogue / Read buttons show under the map
+function chooseTopic(topic) {
+  chosenTopic = topic;
+  topicChosenName.textContent = topic;
+  topicActions.hidden = false;
+  drawTopicMap();
+  topicActions.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+
+// ----- Places where a text and its questions are shown: Map, Today and History -----
+// Each works like the quiz areas in Practice (markAnswer finds the score through list.quizArea).
+// more: what the button under the last question does (none in Today and History).
+function makePlace(prefix) {
+  const place = {
+    view: document.getElementById(prefix + "-view"),
+    list: document.getElementById(prefix + "-quiz"),
+    status: document.getElementById(prefix + "-status"),
+    score: null,
+    more: null,
+    moreLabel: "",
+    shown: null, // The piece on screen
+  };
+  place.list.quizArea = place;
+  return place;
+}
+const mapPlace = makePlace("map");
+const todayPlace = makePlace("today");
+const historyPlace = makePlace("history");
+
+function clearPlace(place) {
+  place.view.innerHTML = "";
+  place.list.innerHTML = "";
+  place.shown = null;
+  showQuizStatus("", place);
+}
+
+
+// ----- Asking GPT for a dialogue or a read -----
+const GLOSSARY_SCHEMA = {
+  type: "array",
+  items: {
+    type: "object",
+    properties: { word: { type: "string" }, meaning: { type: "string" } },
+    required: ["word", "meaning"],
+    additionalProperties: false,
+  },
+};
+
+async function askForPiece(kind, language, level, topic, style) {
+  const isDialogue = kind === "dialogue";
   const guideLanguage = IMMERSION_LEVELS.includes(level) ? language : "English";
-  // Words and sentences from the learner's entries (the same mix Review uses), if there are any
-  const ingredients = reviewEntry(language);
-  const ownPart = ingredients
-    ? "Learner's sentences (" + language + "):\n" + ingredients.text +
-      (ingredients.words.length > 0 ? "\nWords the learner is studying: " + ingredients.words.join(", ") : "")
-    : "The learner has no saved sentences yet.";
-  // The same rules as Practice questions: known words, new-word help (A1-B1), gender (A1-B2),
-  // instructions in the practice language (C1-C2), no reading question at A1, and Today's focus
-  const known = allKnownWords(language).slice(-300);
-  const knownPart = known.length === 0 ? "" :
-    "\nWords the learner already knows (dictionary forms): " + known.join(", ") +
-    "\nPrefer the other words for the questions, and never list a known word in a glossary.";
+  const genders = NOUN_GENDERS[language] || [];
   const wordHelp = WORD_HELP_LEVELS.includes(level);
-  const wordHelpPart = wordHelp
-    ? "glossary: the words of this scene's text that a " + level + " learner may not know and that are NOT in the " +
-      "learner's sentences, each with a short simple English meaning (1-3 words). At most 5."
-    : "glossary: always [].";
-  const questionGlossaryPart = wordHelp
-    ? "Each question's glossary: list the words in that question (sentence, statement, question, options) that " +
-      "are NOT in the learner's sentences. Compare dictionary forms. Each item: the word exactly as written and a " +
-      "short English meaning (1-3 words), never mentioning grammar or gender. At most 6. The learner is a " +
-      "beginner, so fill it for every question that has new words; use [] only if there are none."
-    : "Each question's glossary: always [].";
-  const genders = genderChoices({ language: language }, level);
-  const genderPart = genders.length > 0
-    ? "word_gender: the grammatical gender of word, exactly one of " + JSON.stringify(genders) + "."
-    : "word_gender: always \"\".";
-  const focus = targetWords(practiceTarget).focus;
   const noReading = NO_READING_LEVELS.includes(level);
+  const truthCount = noReading ? 3 : 2; // No reading question at A1 (like Practice): one more true/false instead
+  const focus = targetWords(practiceTarget).focus;
+
+  // What to avoid, so every text brings new words and a new situation
+  const known = allKnownWords(language).slice(-300);
+  const before = piecesInLanguage(language).filter(function (piece) { return piece.topic === topic; });
+  const metWords = Array.from(new Set(before.flatMap(function (piece) { return pieceWords(piece).map(knownKey); })))
+    .slice(-150);
+  const oldTitles = before.slice(-10).map(function (piece) {
+    return piece.title + (piece.setting ? " (" + piece.setting + ")" : "");
+  });
+  const examples = (TOPIC_EXAMPLES[topic] || []).slice(0, 8).join("; ");
+
+  const textPart = isDialogue
+    ? "Write a dialogue between two people, " + DIALOGUE_LINES[level] + " lines, the two speakers taking turns. " +
+      "setting = where it happens, a real everyday place or situation for this topic, in at most 6 words of " +
+      guideLanguage + " (like \"At the pharmacy\"). people = the two speakers' roles, 1-3 words each in " +
+      guideLanguage + " (like [\"Pharmacist\", \"Customer\"]). Each line: speaker = 0 or 1 (which of the two says " +
+      "it), text = what they say in " + language + ", translation = natural English. title = a short title in " +
+      language + ". from = \"\"."
+    : "Write " + READ_FORMATS[style].ask + ", about " + READ_WORDS[level] + " words long, clearly about the topic. " +
+      "title = its headline or name in " + language + ". from = the sender's first name for an email or postcard, " +
+      "otherwise \"\". lines = its paragraphs (2-5), or its items or steps (4-8) for a menu, list or recipe; each " +
+      "line: speaker = -1, text in " + language + ", translation = natural English. setting = \"\". people = [].";
+  const genderPart = genders.length > 0
+    ? "gender = for a noun its grammatical gender, exactly one of " + JSON.stringify(genders) + "; for any other word \"\"."
+    : "gender = always \"\".";
   const readingPart = noReading
-    ? "reading: not used at this level: question \"\", options [], answer_index -1, explanation \"\", glossary []."
-    : "reading: one question in " + guideLanguage + " about what happens in the story (not about the pictures), " +
-      "with 3 options (4 for B1 and above) in " + language + ", answer_index = the correct one, explanation in " +
-      guideLanguage + ".";
+    ? "reading: [] (not used at this level)."
+    : "reading: exactly 2 questions in " + guideLanguage + " about what the text says, each about a different line " +
+      "(line = its number), with 3 options (4 at B1 and above) in " + language + ", answer_index = the correct one " +
+      "(0 = first), explanation in " + guideLanguage + ".";
+  const glossaryPart = wordHelp
+    ? "Each question's glossary: the words in that question (statement, question, options) that a " + level +
+      " learner may not know, each exactly as written with a short English meaning (1-3 words), never mentioning " +
+      "grammar or gender, never a known word. At most 6; [] if there are none."
+    : "Each question's glossary: always [].";
   const instructionsPart = IMMERSION_LEVELS.includes(level)
-    ? "instructions: short lines in " + language + " telling the learner what to do: pick = choose the picture " +
-      "that shows the sentence; match = tap a word, then its picture; truth = look at the picture, is the sentence " +
-      "true?; reading = answer about the story; order = tap the pictures in the order they happened; " +
-      "true_label and false_label = the words for true and false."
+    ? "instructions: short lines in " + language + " telling the learner what to do: match = tap a word, then its " +
+      "meaning; truth = is the sentence true?; reading = answer about the text; true_label and false_label = the " +
+      "words for true and false."
     : "instructions: all \"\".";
 
   const answer = await askOpenai({
@@ -5875,93 +5988,68 @@ async function askForStory(language, level, mood) {
       {
         role: "system",
         content:
-          "You write a short illustrated story for a language learner, in " + language + ", at CEFR level " + level +
-          " (A1-A2: very simple present-tense sentences of 5-10 words; B1-B2: richer; C1-C2: natural and advanced). " +
-          "Today is " + dayAndMonth(new Date()) + ", so the story happens in " + season + ": use things people " +
-          "really see, wear, eat and do at this time of year, and any holiday or custom that is near in a country " +
-          "where " + language + " is spoken. The mood of the story: " + STORY_MOODS[mood].story + "; let the " +
-          "words, events and weather carry that mood. Use words from the learner's sentences where they fit naturally, " +
-          "but keep the story simple, warm and natural.\n\n" +
-          "Write exactly " + STORY_SCENES + " scenes that tell one story in order, with one or two main characters. " +
-          "Each scene: text = 1-2 short sentences in " + language + " (2-3 at C1-C2); translation = natural English; " +
-          "picture = an English description for an illustrator of what is VISIBLE (who, where, doing what, the main " +
-          "object), 1-2 sentences, with no text, signs or writing; caption = the same in at most 8 English words; " +
-          "word = one concrete noun in " + language + " (dictionary form) that is clearly the main object of this " +
-          "picture, a different word in every scene, a " + season + " word where possible; word_meaning = its " +
-          "English meaning (1-3 words); " + genderPart + " " + wordHelpPart + "\n" +
-          "The " + STORY_SCENES + " pictures must look clearly different (another place, action and main object), " +
-          "so a learner can tell them apart at a glance. look = one English sentence describing the main " +
-          "characters' appearance and clothes, so every picture draws them the same way. title = a short title in " +
-          language + ".\n\n" +
-          "picture_questions: exactly 2, about two different scenes. sentence = a NEW sentence in " + language +
-          " (not copied from the story) that describes what is visible in that scene's picture and in no other; " +
-          "translation = English; scene = the scene's number (1-" + STORY_SCENES + "); explanation in " + guideLanguage + ".\n" +
-          "true_false: exactly 2, about the two OTHER scenes. statement = one sentence in " + language + " about the " +
-          "MAIN object or action of that scene's picture. Make one true and one false; a false one swaps the main " +
-          "object or action for something clearly different that is in no picture. translation = English; " +
-          "explanation in " + guideLanguage + ".\n" + readingPart + "\n" +
-          "In the questions, focus on " + focus + " where the story allows it. " + questionGlossaryPart + " " +
-          instructionsPart + "\nEvery question has exactly one correct answer. The explanations must be in " +
-          guideLanguage + ".",
+          "You write a short text for a language learner, in " + language + ", at CEFR level " + level +
+          " (A1-A2: very simple sentences of 5-10 words, mostly present tense; B1-B2: richer, with past and future; " +
+          "C1-C2: natural and advanced). The topic is " + topic + " (things like: " + examples + "). The aim is to " +
+          "show the learner NEW, useful everyday words of this topic in a natural, realistic situation. " +
+          (oldTitles.length > 0 ? "Earlier texts on this topic (make this one about a different situation): " +
+            oldTitles.join("; ") + ". " : "") + "\n\n" + textPart + "\n\n" +
+          "new_words: 5-8 useful words or short fixed phrases from the text that belong to this topic and that a " +
+          level + " learner probably doesn't know yet. Never a word from the learner's known list or already-met " +
+          "list. word = exactly as it is written in the text (same form, same letters), so it can be found there; " +
+          "base = its dictionary form; meaning = a short English meaning (1-4 words); " + genderPart + " line = the " +
+          "number of the line it is in (1 = the first line). Keep the rest of the text easy for " + level +
+          ", so the new words stand out.\n\n" +
+          "true_false: exactly " + truthCount + " statements in " + language + ", each about a different line " +
+          "(line = its number). Make about half true and half false; a false one changes one clear detail. " +
+          "translation = English; explanation in " + guideLanguage + ".\n" + readingPart + "\n" +
+          "In the questions, use the new words where you can, and focus on " + focus + ". " + glossaryPart + " " +
+          instructionsPart + "\nEvery question has exactly one correct answer.",
       },
-      { role: "user", content: ownPart + knownPart },
+      {
+        role: "user",
+        content: (known.length > 0 ? "Words the learner already knows (dictionary forms): " + known.join(", ") + "\n"
+          : "The learner hasn't marked any words as known yet.\n") +
+          (metWords.length > 0 ? "Words already met in this topic: " + metWords.join(", ") : ""),
+      },
     ],
     response_format: {
       type: "json_schema",
       json_schema: {
-        name: "season_story",
+        name: "explore_text",
         strict: true,
         schema: {
           type: "object",
           properties: {
             title: { type: "string" },
-            look: { type: "string" },
-            scenes: {
+            setting: { type: "string" },
+            from: { type: "string" },
+            people: { type: "array", items: { type: "string" } },
+            lines: {
               type: "array",
               items: {
                 type: "object",
                 properties: {
+                  speaker: { type: "integer" },
                   text: { type: "string" },
                   translation: { type: "string" },
-                  picture: { type: "string" },
-                  caption: { type: "string" },
-                  word: { type: "string" },
-                  word_meaning: { type: "string" },
-                  word_gender: { type: "string" },
-                  glossary: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      properties: { word: { type: "string" }, meaning: { type: "string" } },
-                      required: ["word", "meaning"],
-                      additionalProperties: false,
-                    },
-                  },
                 },
-                required: ["text", "translation", "picture", "caption", "word", "word_meaning", "word_gender", "glossary"],
+                required: ["speaker", "text", "translation"],
                 additionalProperties: false,
               },
             },
-            picture_questions: {
+            new_words: {
               type: "array",
               items: {
                 type: "object",
                 properties: {
-                  sentence: { type: "string" },
-                  translation: { type: "string" },
-                  scene: { type: "integer" },
-                  explanation: { type: "string" },
-                  glossary: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      properties: { word: { type: "string" }, meaning: { type: "string" } },
-                      required: ["word", "meaning"],
-                      additionalProperties: false,
-                    },
-                  },
+                  word: { type: "string" },
+                  base: { type: "string" },
+                  meaning: { type: "string" },
+                  gender: { type: "string" },
+                  line: { type: "integer" },
                 },
-                required: ["sentence", "translation", "scene", "explanation", "glossary"],
+                required: ["word", "base", "meaning", "gender", "line"],
                 additionalProperties: false,
               },
             },
@@ -5970,405 +6058,257 @@ async function askForStory(language, level, mood) {
               items: {
                 type: "object",
                 properties: {
-                  scene: { type: "integer" },
+                  line: { type: "integer" },
                   statement: { type: "string" },
                   translation: { type: "string" },
                   is_true: { type: "boolean" },
                   explanation: { type: "string" },
-                  glossary: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      properties: { word: { type: "string" }, meaning: { type: "string" } },
-                      required: ["word", "meaning"],
-                      additionalProperties: false,
-                    },
-                  },
+                  glossary: GLOSSARY_SCHEMA,
                 },
-                required: ["scene", "statement", "translation", "is_true", "explanation", "glossary"],
+                required: ["line", "statement", "translation", "is_true", "explanation", "glossary"],
                 additionalProperties: false,
               },
             },
             reading: {
-              type: "object",
-              properties: {
-                question: { type: "string" },
-                options: { type: "array", items: { type: "string" } },
-                answer_index: { type: "integer" },
-                explanation: { type: "string" },
-                glossary: {
-                  type: "array",
-                  items: {
-                    type: "object",
-                    properties: { word: { type: "string" }, meaning: { type: "string" } },
-                    required: ["word", "meaning"],
-                    additionalProperties: false,
-                  },
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  line: { type: "integer" },
+                  question: { type: "string" },
+                  options: { type: "array", items: { type: "string" } },
+                  answer_index: { type: "integer" },
+                  explanation: { type: "string" },
+                  glossary: GLOSSARY_SCHEMA,
                 },
+                required: ["line", "question", "options", "answer_index", "explanation", "glossary"],
+                additionalProperties: false,
               },
-              required: ["question", "options", "answer_index", "explanation", "glossary"],
-              additionalProperties: false,
             },
             // C1-C2 only: what to do, in the practice language (like Practice)
             instructions: {
               type: "object",
               properties: {
-                pick: { type: "string" }, match: { type: "string" }, truth: { type: "string" },
-                reading: { type: "string" }, order: { type: "string" },
+                match: { type: "string" }, truth: { type: "string" }, reading: { type: "string" },
                 true_label: { type: "string" }, false_label: { type: "string" },
               },
-              required: ["pick", "match", "truth", "reading", "order", "true_label", "false_label"],
+              required: ["match", "truth", "reading", "true_label", "false_label"],
               additionalProperties: false,
             },
           },
-          required: ["title", "look", "scenes", "picture_questions", "true_false", "reading", "instructions"],
+          required: ["title", "setting", "from", "people", "lines", "new_words", "true_false", "reading", "instructions"],
           additionalProperties: false,
         },
       },
     },
   });
 
-  // Check the story, keeping only the parts that can really be used
-  const story = JSON.parse(answer);
-  story.scenes = story.scenes.filter(function (scene) {
-    return scene.text.trim() && scene.picture.trim();
-  }).slice(0, STORY_SCENES);
-  if (story.scenes.length < 3) throw new Error("GPT's story couldn't be used. Please try again.");
-  // New-word help only at A1-B1, like Practice
-  if (!WORD_HELP_LEVELS.includes(level)) {
-    story.scenes.forEach(function (scene) { scene.glossary = []; });
-    story.picture_questions.concat(story.true_false, [story.reading]).forEach(function (item) { item.glossary = []; });
-  }
-  // A gender only counts if it's one of this language's genders at this level (genders: see above)
-  story.scenes.forEach(function (scene) {
-    scene.word_gender = (scene.word_gender || "").toLowerCase();
-    if (!genders.includes(scene.word_gender)) scene.word_gender = "";
+  // Check the text, keeping only the parts that can really be used
+  const piece = JSON.parse(answer);
+  piece.lines = piece.lines.filter(function (line) { return line.text.trim(); }).map(function (line) {
+    return { speaker: isDialogue ? (line.speaker === 1 ? 1 : 0) : -1, text: line.text.trim(), translation: line.translation };
   });
-  const sceneCount = story.scenes.length;
-  // GPT counts scenes from 1; the app counts from 0
-  const realScene = function (item) {
-    item.scene = item.scene - 1;
-    return item.scene >= 0 && item.scene < sceneCount;
-  };
-  story.picture_questions = story.picture_questions.filter(realScene).slice(0, 2);
-  story.true_false = story.true_false.filter(realScene).slice(0, 2);
-  const reading = story.reading;
-  if (NO_READING_LEVELS.includes(level) || !(reading.options.length >= 2 && reading.answer_index >= 0 &&
-    reading.answer_index < reading.options.length)) {
-    story.reading = null; // No reading question at A1 (like Practice), or GPT's can't be used
-  }
-  // Instructions in the practice language only at C1-C2; below that the fixed English lines are used
-  if (!IMMERSION_LEVELS.includes(level)) story.instructions = null;
-
-  story.id = "story-" + Date.now();
-  story.language = language;
-  story.level = level;
-  story.season = season;
-  story.mood = mood;
-  story.date = todayForDateBox();
-  story.format = STORY_FORMAT;
-  return story;
-}
-
-// ----- Drawing the pictures -----
-
-// Ask one picture model for one picture. Returns the picture as a file (Blob).
-// The extra settings (quality, file type, …) differ between models and change over time. If OpenAI says
-// one isn't known ("Unknown parameter: 'response_format'"), it's left out and the same model is asked again.
-async function askForPicture(model, prompt) {
-  const request = { model: model, prompt: prompt, n: 1, size: "1024x1024" };
-  if (model.startsWith("dall-e")) {
-    request.response_format = "b64_json"; // The picture itself, not a link that expires
+  if (piece.lines.length < 3) throw new Error("GPT's text couldn't be used. Please try again.");
+  if (isDialogue) {
+    piece.people = [piece.people[0] || "", piece.people[1] || ""];
   } else {
-    // Small JPEGs are plenty for a phone screen, and cheaper ("medium" on mini still costs about 1 cent)
-    request.quality = model === "gpt-image-1-mini" ? "medium" : "low";
-    request.output_format = "jpeg";
-    request.output_compression = 80;
+    piece.setting = "";
+    piece.people = [];
   }
-  const optional = ["response_format", "quality", "output_format", "output_compression"];
-  (droppedPictureSettings[model] || []).forEach(function (setting) { delete request[setting]; });
 
-  for (let attempt = 0; attempt < 5; attempt++) {
-    let response;
-    try {
-      response = await fetch("https://api.openai.com/v1/images/generations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + openaiKey },
-        body: JSON.stringify(request),
-      });
-    } catch {
-      // The browser hides OpenAI's error replies, so this can also mean the model isn't open to this account
-      throw new Error("couldn't reach OpenAI (the model may not be available to your account)");
-    }
-    const data = await response.json().catch(function () { return {}; });
-    if (!response.ok) {
-      const message = data.error && data.error.message ? data.error.message : "error " + response.status;
-      // A setting this model doesn't know: leave it out and ask again
-      const unknown = message.match(/(?:Unknown|Unsupported|unrecognized) parameter:? '?([a-z_]+)'?/i)
-        || (data.error && data.error.param && /not supported|unknown|invalid/i.test(message) ? [null, data.error.param] : null);
-      if (unknown && optional.includes(unknown[1]) && unknown[1] in request) {
-        delete request[unknown[1]];
-        droppedPictureSettings[model] = (droppedPictureSettings[model] || []).concat(unknown[1]);
-        continue;
-      }
-      const error = new Error(message);
-      // A wrong key or no credit: another model won't help
-      error.stopTrying = response.status === 401 || response.status === 429;
-      throw error;
-    }
+  // GPT counts lines from 1; the app counts from 0 (-1 = no line)
+  const lineIndex = function (number) {
+    return number >= 1 && number <= piece.lines.length ? number - 1 : -1;
+  };
 
-    const item = data.data && data.data[0];
-    let blob = null;
-    if (item && item.b64_json) {
-      const type = request.output_format === "jpeg" ? "image/jpeg" : "image/png";
-      blob = await (await fetch("data:" + type + ";base64," + item.b64_json)).blob();
-    } else if (item && item.url) {
-      // Some models send a link instead: fetch the picture from it
-      try {
-        blob = await (await fetch(item.url)).blob();
-      } catch {
-        throw new Error("the picture came as a link the browser couldn't open");
-      }
+  // New words: only ones really in the text, not known yet, and no word twice
+  const knownSet = new Set(known);
+  const seen = new Set();
+  piece.new_words = piece.new_words.map(function (item) {
+    item.word = item.word.trim();
+    item.base = (item.base || item.word).trim();
+    let line = lineIndex(item.line);
+    if (line < 0 || findWord(piece.lines[line].text, item.word) < 0) {
+      line = piece.lines.findIndex(function (other) { return findWord(other.text, item.word) >= 0; });
     }
-    if (!blob) throw new Error("no picture came back");
-    return smallerPicture(blob);
-  }
-  throw new Error("the model didn't accept the request");
+    item.line = line;
+    item.gender = (item.gender || "").toLowerCase();
+    if (!genders.includes(item.gender)) item.gender = "";
+    return item;
+  }).filter(function (item) {
+    const key = knownKey(item);
+    if (!item.word || item.line < 0 || seen.has(key) || knownSet.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).slice(0, 8);
+
+  piece.true_false = piece.true_false.filter(function (question) { return question.statement.trim(); })
+    .map(function (question) { question.line = lineIndex(question.line); return question; })
+    .slice(0, truthCount);
+  piece.reading = noReading ? [] : piece.reading.filter(function (question) {
+    return question.options.length >= 2 && question.answer_index >= 0 && question.answer_index < question.options.length;
+  }).map(function (question) { question.line = lineIndex(question.line); return question; }).slice(0, 2);
+  // New-word help only at A1-B1, like Practice
+  if (!wordHelp) piece.true_false.concat(piece.reading).forEach(function (question) { question.glossary = []; });
+  // Instructions in the practice language only at C1-C2; below that the fixed English lines are used
+  if (!IMMERSION_LEVELS.includes(level)) piece.instructions = null;
+
+  piece.id = kind + "-" + Date.now();
+  piece.kind = kind;
+  piece.style = style || ""; // Reads: news, menu, email, …
+  piece.topic = topic;
+  piece.language = language;
+  piece.level = level;
+  piece.date = todayForDateBox();
+  piece.format = PIECE_FORMAT;
+  return piece;
 }
 
-// Make the picture 768 px wide as a JPEG, so it takes little room in the browser's storage.
-// If the browser can't do that, the picture is kept as it came.
-async function smallerPicture(blob) {
-  try {
-    const image = await createImageBitmap(blob);
-    const size = 768;
-    const canvas = document.createElement("canvas");
-    canvas.width = size;
-    canvas.height = Math.round(size * image.height / image.width);
-    canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-    const small = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/jpeg", 0.85); });
-    return small || blob;
-  } catch {
-    return blob;
-  }
-}
-
-// Try the picture models one after another until one works. If none does, the error lists
-// what each model said, so the real reason is visible (not just the last model's).
-async function drawPicture(prompt) {
-  const models = workingImageModel ? [workingImageModel] : IMAGE_MODELS;
-  const problems = [];
-  for (const model of models) {
-    try {
-      const blob = await askForPicture(model, prompt);
-      workingImageModel = model;
-      return blob;
-    } catch (error) {
-      problems.push(model + ": " + error.message);
-      if (error.stopTrying) break;
-    }
-  }
-  if (workingImageModel) workingImageModel = null; // It stopped working: try them all next time
-  throw new Error(problems.join(" · "));
-}
-
-// What the illustrator is asked for: the same style and characters in every scene, and never any writing
-function picturePrompt(story, scene) {
-  const mood = STORY_MOODS[story.mood] || STORY_MOODS.relaxing;
-  return "A storybook illustration in soft watercolour, muted eye-friendly colours, " +
-    SEASON_PICTURE_LIGHT[story.season] + ". The mood is " + mood.picture + ". " + scene.picture + " " +
-    (story.look ? "The characters: " + story.look + " " : "") +
-    "The main object, " + (scene.word_meaning || "of the scene") + ", is large and easy to see. " +
-    "No text, letters, numbers, signs or writing anywhere in the picture.";
-}
-
-// Show the ready picture (or "couldn't draw it") on every tile of that scene that's on screen
-function refreshPictureTiles(key) {
-  document.querySelectorAll(".story-picture").forEach(function (tile) {
-    if (tile.dataset.key === key) fillPictureTile(tile);
+// A read's style: one that suits the topic, and not the same as the last read in this language
+function pickReadStyle(topic) {
+  const fitting = Object.keys(READ_FORMATS).filter(function (style) {
+    return !READ_FORMATS[style].topics || READ_FORMATS[style].topics.includes(topic);
   });
+  const reads = piecesInLanguage(myLanguage).filter(function (piece) { return piece.kind === "read"; });
+  const last = reads.length > 0 ? reads[reads.length - 1].style : "";
+  const choices = fitting.filter(function (style) { return style !== last; });
+  const list = choices.length > 0 ? choices : fitting;
+  return list[Math.floor(Math.random() * list.length)];
 }
 
-// Load the saved pictures of a story, and draw the ones that are missing.
-// The first one is drawn alone (to find a model that works), then the rest at the same time.
-// loadOnly: only show the saved ones (History's small pictures never pay for new ones).
-async function drawStoryPictures(story, loadOnly) {
-  const missing = [];
-  for (let index = 0; index < story.scenes.length; index++) {
-    const key = pictureKey(story, index);
-    if (storyPictures.has(key) && storyPictures.get(key) !== "failed") continue;
-    const saved = await loadAudioFile(key).catch(function () { return null; });
-    if (saved) {
-      storyPictures.set(key, URL.createObjectURL(saved));
-      refreshPictureTiles(key);
-    } else {
-      missing.push(index);
-    }
-  }
-  if (missing.length === 0) return;
-  if (!openaiKey || loadOnly) {
-    // No key on this device (e.g. after restoring a backup elsewhere): show the descriptions instead
-    missing.forEach(function (index) {
-      storyPictures.set(pictureKey(story, index), "failed");
-      refreshPictureTiles(pictureKey(story, index));
-    });
+// "a B1" / "an A2"
+function withArticle(level) {
+  return (level.startsWith("A") ? "an " : "a ") + level;
+}
+
+let pieceBeingWritten = false; // Only one text is written at a time
+
+function showWritingButtons() {
+  [dialogueButton, readButton, todayButton].forEach(function (button) { button.disabled = pieceBeingWritten; });
+}
+
+// Write a dialogue or read about a topic, save it, and show it in a place
+async function writePiece(kind, topic, place, daily) {
+  if (!myLanguage) {
+    showQuizStatus("Choose a language at the top first.", place);
     return;
   }
-
-  let failures = 0;
-  let lastError = null;
-  const drawOne = async function (index) {
-    const key = pictureKey(story, index);
-    storyPictures.delete(key);
-    refreshPictureTiles(key); // "Drawing the picture…"
-    try {
-      const blob = await drawPicture(picturePrompt(story, story.scenes[index]));
-      await storeAudioFile(key, blob).catch(function () { /* No room: it's still shown this time */ });
-      storyPictures.set(key, URL.createObjectURL(blob));
-    } catch (error) {
-      failures++;
-      lastError = error;
-      storyPictures.set(key, "failed");
+  if (!openaiKey) {
+    showQuizStatus("Add your OpenAI API key in Settings → OpenAI first.", place);
+    return;
+  }
+  const language = myLanguage;
+  const level = myLevel || "A2"; // No level picked: a gentle A2
+  const style = kind === "read" ? pickReadStyle(topic) : "";
+  pieceBeingWritten = true;
+  showWritingButtons();
+  clearPlace(place);
+  showQuizStatus("Writing " + withArticle(level) + " " +
+    (kind === "dialogue" ? "dialogue" : READ_FORMATS[style].label.toLowerCase()) +
+    " about " + topic.toLowerCase() + "…", place);
+  place.status.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  try {
+    const piece = await askForPiece(kind, language, level, topic, style);
+    piece.daily = Boolean(daily);
+    storyHistory.push(piece);
+    save("storyHistory", storyHistory, true);
+    showQuizStatus("", place);
+    if (language === myLanguage) {
+      if (daily) showToday();
+      else showMapPiece(piece);
+      drawTopicMap();
+      showStoryHistory();
     }
-    refreshPictureTiles(key);
-  };
-  await drawOne(missing[0]);
-  if (failures > 0) {
-    // No model could draw the first one: the others would fail the same way, so don't ask again
-    missing.slice(1).forEach(function (index) {
-      failures++;
-      storyPictures.set(pictureKey(story, index), "failed");
-      refreshPictureTiles(pictureKey(story, index));
-    });
-  } else {
-    await Promise.all(missing.slice(1).map(drawOne));
+  } catch (error) {
+    if (language === myLanguage) showQuizStatus(error.message, place);
   }
+  pieceBeingWritten = false;
+  showWritingButtons();
+}
 
-  if (failures > 0 && story.language === myLanguage) {
-    showQuizStatus((failures === missing.length ? "The pictures couldn't be drawn" : "Some pictures couldn't be drawn") +
-      " (" + (lastError ? lastError.message : "") + "). The questions show a short description instead. " +
-      "If OpenAI says your organisation must be verified, do that at platform.openai.com → Settings → Organization.",
-      storyQuiz);
-    showRedrawButton(story);
+// In Map, with "Another dialogue about food" under the questions
+function showMapPiece(piece) {
+  showPiece(piece, mapPlace, "Another " + (piece.kind === "dialogue" ? "dialogue" : "read") + " about " +
+    piece.topic.toLowerCase(), function () { writePiece(piece.kind, piece.topic, mapPlace, false); });
+}
+
+dialogueButton.addEventListener("click", function () { writePiece("dialogue", chosenTopic, mapPlace, false); });
+readButton.addEventListener("click", function () { writePiece("read", chosenTopic, mapPlace, false); });
+
+
+// ----- Today: one read a day -----
+const todayButton = document.getElementById("make-today");
+
+// Today's read in this language at this level (or null)
+function todaysRead(language, level) {
+  const today = todayForDateBox();
+  return storyHistory.find(function (piece) {
+    return piece.daily && piece.date === today && piece.language === language && piece.level === level;
+  }) || null;
+}
+
+// A topic you've met little (one of the 3 with the fewest words), not the same as the last daily read
+function pickDailyTopic() {
+  const dailies = piecesInLanguage(myLanguage).filter(function (piece) { return piece.daily; });
+  const last = dailies.length > 0 ? dailies[dailies.length - 1].topic : "";
+  const few = topicsByFewestWords(topicWordCounts(myLanguage)).filter(function (topic) { return topic !== last; })
+    .slice(0, 3);
+  return few[Math.floor(Math.random() * few.length)];
+}
+
+function showToday() {
+  const piece = myLanguage ? todaysRead(myLanguage, myLevel || "A2") : null;
+  todayButton.hidden = Boolean(piece);
+  if (piece && piece === todayPlace.shown) return; // Already on screen (with any answers given)
+  if (!pieceBeingWritten) clearPlace(todayPlace);
+  if (piece) showPiece(piece, todayPlace);
+}
+
+todayButton.addEventListener("click", function () {
+  if (!myLanguage) {
+    showQuizStatus("Choose a language at the top first.", todayPlace);
+    return;
   }
-}
+  writePiece("read", pickDailyTopic(), todayPlace, true);
+});
 
-// A picture of one scene: the picture once it's ready, a short description until then.
-// clickable: a button (for the questions) instead of a plain picture.
-function makePictureTile(story, sceneIndex, clickable) {
-  const tile = document.createElement(clickable ? "button" : "div");
-  if (clickable) tile.type = "button";
-  tile.className = "story-picture";
-  tile.dataset.key = pictureKey(story, sceneIndex);
-  tile.dataset.caption = story.scenes[sceneIndex].caption;
-  fillPictureTile(tile);
-  return tile;
-}
+// A new level may have its own read today (the level buttons were set up earlier, so they run first)
+levelButtons.forEach(function (button) { button.addEventListener("click", showToday); });
 
-function fillPictureTile(tile) {
-  const picture = storyPictures.get(tile.dataset.key);
-  // Keep the number or word placed on the tile (in the order and match questions)
-  const kept = Array.from(tile.querySelectorAll(".story-badge, .story-label"));
-  tile.innerHTML = "";
-  if (picture && picture !== "failed") {
-    const image = document.createElement("img");
-    image.src = picture;
-    image.alt = tile.dataset.caption;
-    tile.append(image);
-  } else {
-    const caption = document.createElement("span");
-    caption.className = "story-picture-caption type-meta";
-    caption.textContent = picture === "failed" ? tile.dataset.caption : "Drawing the picture…";
-    tile.append(caption);
-  }
-  tile.append(...kept);
-}
 
-// "Draw the pictures again", under the status line, after some failed
-function showRedrawButton(story) {
-  if (storyView.querySelector(".story-redraw")) return;
-  const redraw = makeButton("Draw the pictures again", "filter-button story-redraw", function () {
-    redraw.remove();
-    showQuizStatus("Drawing the pictures again…", storyQuiz);
-    drawStoryPictures(story).then(function () {
-      if (!storyView.querySelector(".story-redraw")) showQuizStatus("", storyQuiz);
-    });
-  });
-  storyView.prepend(redraw);
-}
+// ----- Showing a text -----
+// Show a dialogue, read or old story in a place, then "Start the questions".
+// moreLabel and more: the button under the last question (Map and Review only).
+function showPiece(piece, place, moreLabel, more) {
+  clearPlace(place);
+  place.shown = piece;
+  place.more = more || null;
+  place.moreLabel = moreLabel || "";
+  const kind = pieceKind(piece);
 
-// Read a scene aloud with the device's voice
-function speakStoryText(text, language) {
-  if (!("speechSynthesis" in window)) return;
-  stopAudio();
-  speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  const languageCode = SPEECH_LANGUAGES[language];
-  if (languageCode) {
-    utterance.lang = languageCode;
-    const voice = voiceFor(languageCode);
-    try {
-      if (voice) utterance.voice = voice;
-    } catch {
-      // The device picks a voice for the language instead
-    }
-  }
-  utterance.rate = 0.9 * audioSpeed;
-  speechSynthesis.speak(utterance);
-}
-
-// ----- Showing the story -----
-function showStory(story) {
-  storyView.innerHTML = "";
-  storyQuizList.innerHTML = "";
-  showQuizStatus("", storyQuiz);
-
-  // The story folds away when the questions start (tap "The story" to read it again)
+  // The text folds away when the questions start (tap its name to read it again)
   const details = document.createElement("details");
   details.className = "story-details";
   details.open = true;
   const summary = document.createElement("summary");
   summary.className = "type-ui";
-  summary.textContent = "The story";
-  const title = document.createElement("p");
-  title.className = "story-name type-reading";
-  title.textContent = story.title;
-  const when = document.createElement("p");
-  when.className = "hint";
-  when.textContent = story.level + " · " + story.season +
-    (STORY_MOODS[story.mood] ? " · " + STORY_MOODS[story.mood].label.toLowerCase() : "");
-  details.append(summary, title, when);
+  summary.textContent = { dialogue: "The dialogue", read: "The text", story: "The story" }[kind];
+  const about = document.createElement("p");
+  about.className = "hint piece-about";
+  about.textContent = pieceLabel(piece, true);
+  details.append(summary, about);
 
-  story.scenes.forEach(function (scene, index) {
-    const card = document.createElement("div");
-    card.className = "story-scene";
-    const words = document.createElement("div");
-
-    const text = document.createElement("p");
-    text.className = "story-text type-reading";
-    text.textContent = scene.text;
-
-    const english = document.createElement("p");
-    english.className = "story-translation type-meta";
-    english.textContent = scene.translation;
-    english.hidden = true;
-
-    const tools = document.createElement("div");
-    tools.className = "story-tools";
-    tools.append(
-      makeButton("▶ Listen", "filter-button", function () { speakStoryText(scene.text, story.language); }),
-      makeButton("English", "filter-button", function (event) {
-        english.hidden = !english.hidden;
-        event.currentTarget.classList.toggle("selected", !english.hidden);
-      }),
-    );
-    words.append(text, tools, english);
-
-    appendGlossary(words, scene.glossary);
-
-    card.append(makePictureTile(story, index, false), words);
-    details.append(card);
-  });
+  if (kind === "story") {
+    appendStoryScenes(details, piece);
+  } else {
+    const tools = makeWordTools(piece);
+    details.append(kind === "dialogue" ? makeDialogueView(piece, tools) : makeReadView(piece, tools));
+    const hint = document.createElement("p");
+    hint.className = "hint piece-hint";
+    hint.textContent = "Tap an underlined word to see what it means. Tap a line to see it in English.";
+    details.append(tools.counter, hint);
+    tools.updateCount();
+  }
 
   // A plain main button (no class), like "Let's go"
   const startRow = document.createElement("div");
@@ -6379,19 +6319,255 @@ function showStory(story) {
   start.addEventListener("click", function () {
     startRow.remove();
     details.open = false;
-    speechSynthesis.cancel();
-    showStoryQuestions(story);
-    storyQuizList.scrollIntoView({ behavior: "smooth", block: "start" });
+    showCards(pieceSteps(piece), place, false);
+    place.list.scrollIntoView({ behavior: "smooth", block: "start" });
   });
   startRow.append(start);
   details.append(startRow);
-  storyView.append(details);
-
-  drawStoryPictures(story);
+  place.view.append(details);
 }
 
+// "B1 · Health · Dialogue · At the pharmacy". full: also the level (History groups by level instead).
+function pieceLabel(piece, full) {
+  const kind = pieceKind(piece);
+  let parts;
+  if (kind === "dialogue") parts = ["Dialogue", piece.topic, piece.setting];
+  else if (kind === "read") {
+    parts = [READ_FORMATS[piece.style] ? READ_FORMATS[piece.style].label : "Read", piece.topic,
+      piece.daily ? "daily read" : ""];
+  } else parts = ["Story", piece.season, piece.mood];
+  if (full) parts.unshift(piece.level);
+  return parts.filter(Boolean).join(" · ");
+}
+
+// Tapping a line shows its English under it (tapping an underlined word doesn't)
+function addTranslationToggle(lineElement, translation) {
+  if (!translation || !translation.trim()) return;
+  const english = document.createElement("p");
+  english.className = "piece-translation type-meta";
+  english.textContent = translation;
+  english.hidden = true;
+  lineElement.append(english);
+  lineElement.classList.add("piece-line");
+  lineElement.addEventListener("click", function (event) {
+    if (event.target.closest(".piece-word")) return;
+    english.hidden = !english.hidden;
+  });
+}
+
+// The new words of a piece become underlined buttons. Tapping one opens a small card under its line
+// with the meaning, the gender colour and "I know this word". A counter shows how many are known.
+function makeWordTools(piece) {
+  const counter = document.createElement("p");
+  counter.className = "hint piece-word-count";
+  const card = document.createElement("div");
+  card.className = "piece-word-card";
+  card.hidden = true;
+  const buttons = [];
+  let openButton = null;
+
+  const updateCount = function () {
+    const known = piece.new_words.filter(function (item) { return isPieceWordKnown(piece, item); }).length;
+    counter.textContent = "New words: " + piece.new_words.length + " · Known: " + known;
+    buttons.forEach(function (button) {
+      button.classList.toggle("known", isPieceWordKnown(piece, piece.new_words[button.dataset.index]));
+    });
+  };
+
+  const closeCard = function () {
+    card.hidden = true;
+    if (openButton) openButton.classList.remove("selected");
+    openButton = null;
+  };
+
+  const openCard = function (button, lineElement) {
+    if (openButton === button) {
+      closeCard();
+      return;
+    }
+    closeCard();
+    openButton = button;
+    button.classList.add("selected");
+    fillWordCard(card, piece, piece.new_words[button.dataset.index], updateCount);
+    lineElement.after(card);
+    card.hidden = false;
+  };
+
+  // Put one line's text into an element, with its new words as buttons
+  const fillLine = function (textElement, text, lineNumber, lineElement) {
+    const spots = [];
+    piece.new_words.forEach(function (item, index) {
+      if (item.line !== lineNumber) return;
+      const at = findWord(text, item.word);
+      if (at >= 0) spots.push({ at: at, end: at + item.word.length, index: index });
+    });
+    spots.sort(function (a, b) { return a.at - b.at; });
+    let from = 0;
+    spots.forEach(function (spot) {
+      if (spot.at < from) return; // Overlaps a word already marked
+      textElement.append(text.slice(from, spot.at));
+      const button = makeButton(text.slice(spot.at, spot.end), "piece-word", function () {
+        openCard(button, lineElement);
+      });
+      button.dataset.index = spot.index;
+      buttons.push(button);
+      textElement.append(button);
+      from = spot.end;
+    });
+    textElement.append(text.slice(from));
+  };
+
+  return { counter: counter, fillLine: fillLine, updateCount: updateCount };
+}
+
+// The small card of one new word: śnieg → śnieg · masculine · snow · [I know this word]
+function fillWordCard(card, piece, item, whenChanged) {
+  card.innerHTML = "";
+  const top = document.createElement("div");
+  top.className = "piece-word-top";
+  const written = document.createElement("span");
+  written.className = "piece-word-written type-reading";
+  written.textContent = item.word;
+  top.append(written);
+  if (item.base && item.base.toLocaleLowerCase() !== item.word.toLocaleLowerCase()) {
+    const base = document.createElement("span");
+    base.className = "piece-word-base type-reading";
+    base.textContent = "→ " + item.base;
+    top.append(base);
+  }
+  if (item.gender) {
+    // The Grammar Lens colours
+    const gender = document.createElement("span");
+    gender.className = "piece-word-gender noun " + item.gender;
+    gender.textContent = item.gender;
+    top.append(gender);
+  }
+  const meaning = document.createElement("p");
+  meaning.className = "piece-word-meaning type-meta";
+  meaning.textContent = item.meaning;
+  const known = isPieceWordKnown(piece, item);
+  const knownButton = makeButton(known ? "✓ Known" : "I know this word", "filter-button" + (known ? " selected" : ""),
+    function () {
+      togglePieceWord(piece, item);
+      fillWordCard(card, piece, item, whenChanged);
+      whenChanged();
+    });
+  card.append(top, meaning, knownButton);
+}
+
+// A dialogue: chat bubbles, the first speaker on the left, the second on the right
+function makeDialogueView(piece, tools) {
+  const box = document.createElement("div");
+  box.className = "piece-dialogue";
+  const title = document.createElement("p");
+  title.className = "story-name type-reading";
+  title.textContent = piece.title;
+  box.append(title);
+  if (piece.setting) {
+    const setting = document.createElement("p");
+    setting.className = "dialogue-setting type-meta";
+    setting.textContent = piece.setting;
+    box.append(setting);
+  }
+  const chat = document.createElement("div");
+  chat.className = "chat";
+  piece.lines.forEach(function (line, index) {
+    const row = document.createElement("div");
+    row.className = "chat-row " + (line.speaker === 1 ? "right" : "left");
+    const name = document.createElement("p");
+    name.className = "chat-name type-meta";
+    name.textContent = piece.people[line.speaker] || "";
+    const bubble = document.createElement("div");
+    bubble.className = "chat-bubble";
+    const text = document.createElement("p");
+    text.className = "chat-text type-reading";
+    tools.fillLine(text, line.text, index, row);
+    bubble.append(text);
+    addTranslationToggle(bubble, line.translation);
+    row.append(name, bubble);
+    chat.append(row);
+  });
+  box.append(chat);
+  return box;
+}
+
+// A read: a card that looks like its style (a menu is centred, a recipe has numbered steps, …)
+function makeReadView(piece, tools) {
+  const style = READ_FORMATS[piece.style] ? piece.style : "news";
+  const card = document.createElement("article");
+  card.className = "read-card read-" + style;
+  const kicker = document.createElement("p");
+  kicker.className = "read-kicker type-meta";
+  kicker.textContent = READ_FORMATS[style].label;
+  card.append(kicker);
+
+  if (style === "email") {
+    // From: … / Subject: …
+    const head = document.createElement("div");
+    head.className = "read-email-head";
+    [["From", piece.from], ["Subject", piece.title]].forEach(function (pair) {
+      if (!pair[1]) return;
+      const row = document.createElement("p");
+      const label = document.createElement("span");
+      label.className = "read-email-label type-meta";
+      label.textContent = pair[0] + ": ";
+      const value = document.createElement("span");
+      value.className = "read-email-value type-reading";
+      value.textContent = pair[1];
+      row.append(label, value);
+      head.append(row);
+    });
+    card.append(head);
+  } else {
+    const title = document.createElement("p");
+    title.className = "read-title type-reading";
+    title.textContent = piece.title;
+    card.append(title);
+  }
+
+  piece.lines.forEach(function (line, index) {
+    const row = document.createElement("div");
+    row.className = "read-line";
+    const text = document.createElement("p");
+    text.className = "read-text type-reading";
+    tools.fillLine(text, line.text, index, row);
+    row.append(text);
+    addTranslationToggle(row, line.translation);
+    card.append(row);
+  });
+
+  if (style === "postcard" && piece.from) {
+    const sign = document.createElement("p");
+    sign.className = "read-sign type-reading";
+    sign.textContent = "– " + piece.from;
+    card.append(sign);
+  }
+  return card;
+}
+
+// An old story: its title and scenes as text (tap a scene for English)
+function appendStoryScenes(details, story) {
+  const title = document.createElement("p");
+  title.className = "story-name type-reading";
+  title.textContent = story.title;
+  details.append(title);
+  story.scenes.forEach(function (scene) {
+    const card = document.createElement("div");
+    card.className = "story-scene";
+    const text = document.createElement("p");
+    text.className = "story-text type-reading";
+    text.textContent = scene.text;
+    card.append(text);
+    addTranslationToggle(card, scene.translation);
+    appendGlossary(card, scene.glossary);
+    details.append(card);
+  });
+}
+
+
+// ----- The questions -----
 // A question card with its number and instruction (the same look as Practice).
-// from: the story's title, shown in Review, where questions come from many stories.
+// from: the text's title, shown in Review, where questions come from many texts.
 function makeStoryCard(number, instruction, from) {
   const card = document.createElement("li");
   card.className = "quiz-card";
@@ -6438,39 +6614,33 @@ function storyPassage(card, text) {
   card.append(passage);
 }
 
-// Picture pick: read a sentence, tap the picture it describes
-function makePicturePick(card, story, question) {
-  storyPassage(card, question.sentence);
-  appendGlossary(card, question.glossary);
-  const grid = document.createElement("div");
-  grid.className = "story-picture-grid";
-  shuffled(story.scenes.map(function (scene, index) { return index; }), true).forEach(function (index) {
-    const tile = makePictureTile(story, index, true);
-    tile.dataset.scene = index;
-    tile.addEventListener("click", function () {
-      grid.querySelectorAll(".story-picture").forEach(function (other) { other.disabled = true; });
-      const correct = index === question.scene;
-      tile.classList.add(correct ? "right" : "wrong");
-      grid.querySelector('[data-scene="' + question.scene + '"]').classList.add("right");
-      markAnswer(card, correct, question.explanation, question.translation);
-    });
-    grid.append(tile);
-  });
-  card.append(grid);
+// The line a question is about (shown in Review, where the text itself isn't on screen)
+function contextLine(piece, question) {
+  if (pieceKind(piece) === "story") {
+    return question.scene >= 0 && piece.scenes[question.scene] ? piece.scenes[question.scene].text : "";
+  }
+  return question.line >= 0 && piece.lines[question.line] ? piece.lines[question.line].text : "";
 }
 
-// True or false: one picture and a sentence about it
-function makeTrueFalse(card, story, question) {
-  const tile = makePictureTile(story, question.scene, false);
-  tile.classList.add("story-picture-single");
-  card.append(tile);
+function appendContext(card, piece, question) {
+  const line = contextLine(piece, question);
+  if (!line) return;
+  const context = document.createElement("p");
+  context.className = "piece-context type-reading";
+  context.textContent = "“" + line + "”";
+  card.append(context);
+}
+
+// True or false: a sentence about the text
+function makeTrueFalse(card, piece, question, withContext) {
+  if (withContext) appendContext(card, piece, question);
   storyPassage(card, question.statement);
   appendGlossary(card, question.glossary);
   const options = document.createElement("div");
   options.className = "quiz-options";
   // C1-C2: "true" and "false" in the practice language, like the instructions
-  const labels = story.instructions && story.instructions.true_label && story.instructions.false_label
-    ? [story.instructions.true_label, story.instructions.false_label] : ["True", "False"];
+  const labels = piece.instructions && piece.instructions.true_label && piece.instructions.false_label
+    ? [piece.instructions.true_label, piece.instructions.false_label] : ["True", "False"];
   [true, false].forEach(function (value) {
     const button = makeButton(value ? labels[0] : labels[1], "filter-button quiz-option", function () {
       options.querySelectorAll("button").forEach(function (other) { other.disabled = true; });
@@ -6484,287 +6654,167 @@ function makeTrueFalse(card, story, question) {
   card.append(options);
 }
 
-// Match: tap a word, then the picture it belongs to. Tap a picture again to take its word off.
-function makePictureMatch(card, story) {
+// A question about what the text says, with options
+function makeReadingCard(card, piece, reading, withContext) {
+  if (withContext) appendContext(card, piece, reading);
+  const question = document.createElement("p");
+  question.className = "quiz-question";
+  question.textContent = reading.question;
+  card.append(question);
+  appendGlossary(card, reading.glossary);
+  makeChoiceQuestion(card, { type: "reading", options: reading.options, answer_index: reading.answer_index,
+    explanation: reading.explanation, translation: "", also_correct: [] });
+}
+
+// Match: tap a word, then its meaning. Tap a meaning again to take its word off.
+function makeMeaningMatch(card, piece) {
+  const items = shuffled(pieceWords(piece), true).slice(0, 5);
   const words = document.createElement("div");
   words.className = "quiz-options";
-  const grid = document.createElement("div");
-  grid.className = "story-picture-grid";
-  let chosenWord = null; // The word chip waiting for a picture
+  const slots = document.createElement("div");
+  slots.className = "match-slots";
+  let chosenWord = null; // The word chip waiting for a meaning
 
   const check = makeButton("Check", "", function () {
     check.disabled = true;
     card.querySelectorAll("button").forEach(function (button) { button.disabled = true; });
     let allRight = true;
-    grid.querySelectorAll(".story-picture").forEach(function (tile) {
-      const label = tile.querySelector(".story-label");
-      const right = label.dataset.scene === tile.dataset.scene;
+    slots.querySelectorAll(".match-slot").forEach(function (slot) {
+      const placed = slot.querySelector(".match-placed");
+      const right = placed.dataset.index === slot.dataset.index;
       if (!right) {
         allRight = false;
-        label.textContent = story.scenes[tile.dataset.scene].word; // Show the right word
+        placed.textContent = items[slot.dataset.index].word; // Show the right word
       }
-      tile.classList.add(right ? "right" : "wrong");
-      label.classList.add(right ? "right" : "wrong");
+      slot.classList.add(right ? "right" : "wrong");
+      placed.classList.add(right ? "right" : "wrong");
     });
-    const pairs = story.scenes.map(function (scene) { return scene.word + " – " + scene.word_meaning; }).join(" · ");
+    const pairs = items.map(function (item) { return item.word + " – " + item.meaning; }).join(" · ");
     markAnswer(card, allRight, pairs, "");
   });
   check.disabled = true;
 
-  const updateCheck = function () {
-    check.disabled = grid.querySelectorAll(".story-label").length < story.scenes.length;
-  };
-
-  shuffled(story.scenes.map(function (scene, index) { return index; })).forEach(function (index) {
-    const chip = makeButton(story.scenes[index].word, "filter-button quiz-option", function () {
+  shuffled(items.map(function (item, index) { return index; })).forEach(function (index) {
+    const chip = makeButton(items[index].word, "filter-button quiz-option", function () {
       if (chosenWord) chosenWord.classList.remove("selected");
       chosenWord = chosenWord === chip ? null : chip;
       if (chosenWord) chip.classList.add("selected");
     });
-    chip.dataset.scene = index;
+    chip.dataset.index = index;
     words.append(chip);
   });
 
-  shuffled(story.scenes.map(function (scene, index) { return index; }), true).forEach(function (index) {
-    const tile = makePictureTile(story, index, true);
-    tile.dataset.scene = index;
-    tile.addEventListener("click", function () {
-      const placed = tile.querySelector(".story-label");
-      // The word that was on this picture goes back to the words
+  shuffled(items.map(function (item, index) { return index; }), true).forEach(function (index) {
+    const slot = document.createElement("button");
+    slot.type = "button";
+    slot.className = "match-slot";
+    slot.dataset.index = index;
+    const meaning = document.createElement("span");
+    meaning.className = "match-meaning type-meta";
+    meaning.textContent = items[index].meaning;
+    slot.append(meaning);
+    slot.addEventListener("click", function () {
+      const placed = slot.querySelector(".match-placed");
+      // The word that was on this meaning goes back to the words
       if (placed) {
-        words.querySelector('[data-scene="' + placed.dataset.scene + '"]').hidden = false;
+        words.querySelector('[data-index="' + placed.dataset.index + '"]').hidden = false;
         placed.remove();
       }
       if (chosenWord) {
         const label = document.createElement("span");
-        label.className = "story-label type-reading";
+        label.className = "match-placed type-reading";
         label.textContent = chosenWord.textContent;
-        label.dataset.scene = chosenWord.dataset.scene;
-        tile.append(label);
+        label.dataset.index = chosenWord.dataset.index;
+        slot.append(label);
         chosenWord.classList.remove("selected");
         chosenWord.hidden = true;
         chosenWord = null;
       }
-      updateCheck();
+      check.disabled = slots.querySelectorAll(".match-placed").length < items.length;
     });
-    grid.append(tile);
+    slots.append(slot);
   });
-  card.append(words, grid, check);
+  card.append(words, slots, check);
 }
 
-// Story order: tap the pictures in the order they happened. Tap a numbered picture to undo it.
-function makeStoryOrder(card, story) {
-  const grid = document.createElement("div");
-  grid.className = "story-picture-grid";
-  const tapped = []; // The tiles in the order they were tapped
-
-  const renumber = function () {
-    grid.querySelectorAll(".story-badge").forEach(function (badge) { badge.remove(); });
-    tapped.forEach(function (tile, position) {
-      const badge = document.createElement("span");
-      badge.className = "story-badge";
-      badge.textContent = position + 1;
-      tile.append(badge);
-    });
-    check.disabled = tapped.length < story.scenes.length;
-  };
-
-  const check = makeButton("Check", "", function () {
-    check.disabled = true;
-    grid.querySelectorAll(".story-picture").forEach(function (tile) { tile.disabled = true; });
-    let allRight = true;
-    tapped.forEach(function (tile, position) {
-      const right = Number(tile.dataset.scene) === position;
-      if (!right) allRight = false;
-      const badge = tile.querySelector(".story-badge");
-      badge.textContent = Number(tile.dataset.scene) + 1; // Its real place in the story
-      badge.classList.add(right ? "right" : "wrong");
-      tile.classList.add(right ? "right" : "wrong");
-    });
-    markAnswer(card, allRight, allRight ? "That's the order of the story." :
-      "The numbers now show the real order of the story.", "");
-  });
-  check.disabled = true;
-
-  shuffled(story.scenes.map(function (scene, index) { return index; })).forEach(function (index) {
-    const tile = makePictureTile(story, index, true);
-    tile.dataset.scene = index;
-    tile.addEventListener("click", function () {
-      const place = tapped.indexOf(tile);
-      if (place >= 0) tapped.splice(place, 1);
-      else tapped.push(tile);
-      renumber();
-    });
-    grid.append(tile);
-  });
-  card.append(grid, check);
-}
-
-// Gender (like Practice): the noun of one picture, and this language's genders in the Grammar Lens colours
-function makeStoryGender(card, story, sceneIndex) {
-  const scene = story.scenes[sceneIndex];
-  const tile = makePictureTile(story, sceneIndex, false);
-  tile.classList.add("story-picture-single");
-  card.append(tile);
-  storyPassage(card, scene.word);
-  const genders = genderChoices(story, story.level);
-  makeChoiceQuestion(card, { type: "gender", options: genders, answer_index: genders.indexOf(scene.word_gender),
-    explanation: scene.word + " (" + scene.word_meaning + ") is " + scene.word_gender + ".", translation: "",
+// Gender (like Practice): one of the new nouns, and this language's genders in the Grammar Lens colours
+function makePieceGender(card, piece, item) {
+  storyPassage(card, item.base || item.word);
+  const genders = genderChoices(piece, piece.level);
+  makeChoiceQuestion(card, { type: "gender", options: genders, answer_index: genders.indexOf(item.gender),
+    explanation: (item.base || item.word) + " (" + item.meaning + ") is " + item.gender + ".", translation: "",
     also_correct: [] });
 }
 
 // Practice's gender rule: A1-A2 always one gender question, B1-B2 sometimes, C1-C2 and
-// languages without genders never. Returns the scene to ask about, or -1.
-function storyGenderScene(story) {
-  if (genderChoices(story, story.level).length === 0) return -1;
-  const usable = story.scenes.map(function (scene, index) { return scene.word_gender ? index : -1; })
-    .filter(function (index) { return index >= 0; });
-  if (usable.length === 0) return -1;
-  if (!ONE_GENDER_LEVELS.includes(story.level) && Math.random() < 0.5) return -1;
-  return usable[Math.floor(Math.random() * usable.length)];
+// languages without genders never. always: skip the "sometimes" (Review decides that itself).
+// Returns one of the piece's nouns, or null.
+function pieceGenderWord(piece, always) {
+  const genders = genderChoices(piece, piece.level);
+  if (genders.length === 0) return null;
+  const nouns = pieceWords(piece).filter(function (item) { return genders.includes(item.gender); });
+  if (nouns.length === 0) return null;
+  if (!always && !ONE_GENDER_LEVELS.includes(piece.level) && Math.random() < 0.5) return null;
+  return nouns[Math.floor(Math.random() * nouns.length)];
 }
 
-// The question steps of one story, in an order that mixes the kinds:
-// pick, match, (gender), true/false, (reading), pick, true/false, order.
-// Each step is { kind, data, story }, so Review can mix steps from many stories.
-function storySteps(story) {
+// The questions of one text, mixing the kinds: match, reading, true/false, (gender), reading, true/false.
+// Each step is { kind, data, story }, so Review can mix steps from many texts.
+function pieceSteps(piece) {
   const steps = [];
-  const add = function (kind, data) { steps.push({ kind: kind, data: data, story: story }); };
-  const picks = story.picture_questions.slice();
-  const truths = story.true_false.slice();
-  if (picks.length > 0) add("pick", picks.shift());
-  add("match");
-  const genderScene = storyGenderScene(story);
-  if (genderScene >= 0) add("gender", genderScene);
+  const add = function (kind, data) { steps.push({ kind: kind, data: data, story: piece }); };
+  const truths = piece.true_false.slice();
+  const readings = pieceReadings(piece).slice();
+  if (pieceWords(piece).length >= 2) add("match");
+  if (readings.length > 0) add("reading", readings.shift());
   if (truths.length > 0) add("truth", truths.shift());
-  if (story.reading) add("reading", story.reading);
-  if (picks.length > 0) add("pick", picks.shift());
-  if (truths.length > 0) add("truth", truths.shift());
-  add("order");
+  const gender = pieceGenderWord(piece, false);
+  if (gender) add("gender", gender);
+  while (readings.length > 0 || truths.length > 0) {
+    if (readings.length > 0) add("reading", readings.shift());
+    if (truths.length > 0) add("truth", truths.shift());
+  }
   return steps;
 }
 
 // The line at the top of a card. Fixed English at A1-B2 (never in the wrong language);
-// at C1-C2 the story's own, in the practice language.
-const STORY_INSTRUCTIONS = {
-  pick: "Which picture shows this?",
-  match: "Tap a word, then its picture.",
-  truth: "Look at the picture. Is it true?",
-  reading: "Answer about the story.",
-  order: "Tap the pictures in the order they happened.",
+// at C1-C2 the text's own, in the practice language. (Old stories' own lines talk about pictures,
+// so they always get these.)
+const PIECE_INSTRUCTIONS = {
+  match: "Tap a word, then its meaning.",
+  truth: "Is it true?",
+  reading: "Answer about the text.",
   gender: QUESTION_INSTRUCTIONS.gender,
 };
-function storyInstruction(story, kind) {
-  const own = story.instructions && story.instructions[kind];
-  return own && own.trim() ? own : STORY_INSTRUCTIONS[kind];
+function pieceInstruction(piece, kind) {
+  const own = pieceKind(piece) !== "story" && piece.instructions && piece.instructions[kind];
+  return own && own.trim() ? own : PIECE_INSTRUCTIONS[kind];
 }
 
-// Show question cards in a quiz area (Practice or Review), with a button under the last one.
-// showSource: write which story each card comes from (Review).
-function showStoryCards(steps, area, moreLabel, showSource) {
+// Show question cards in a place, with the place's "more" button under the last one.
+// inReview: write which text each card comes from, and the line it's about.
+function showCards(steps, area, inReview) {
   area.list.innerHTML = "";
+  showQuizStatus("", area);
   area.score = { answered: 0, correct: 0, total: steps.length };
 
   steps.forEach(function (step, index) {
-    const story = step.story;
-    const card = makeStoryCard(index + 1, storyInstruction(story, step.kind), showSource ? story.title : "");
+    const piece = step.story;
+    const card = makeStoryCard(index + 1, pieceInstruction(piece, step.kind), inReview ? piece.title : "");
     area.list.append(card); // First, so markAnswer can find the score through the list
-    if (step.kind === "pick") makePicturePick(card, story, step.data);
-    if (step.kind === "match") makePictureMatch(card, story);
-    if (step.kind === "truth") makeTrueFalse(card, story, step.data);
-    if (step.kind === "order") makeStoryOrder(card, story);
-    if (step.kind === "gender") makeStoryGender(card, story, step.data);
-    if (step.kind === "reading") {
-      const reading = step.data;
-      const question = document.createElement("p");
-      question.className = "quiz-question";
-      question.textContent = reading.question;
-      card.append(question);
-      appendGlossary(card, reading.glossary);
-      makeChoiceQuestion(card, { type: "reading", options: reading.options, answer_index: reading.answer_index,
-        explanation: reading.explanation, translation: "", also_correct: [] });
-    }
+    if (step.kind === "match") makeMeaningMatch(card, piece);
+    if (step.kind === "truth") makeTrueFalse(card, piece, step.data, inReview);
+    if (step.kind === "reading") makeReadingCard(card, piece, step.data, inReview);
+    if (step.kind === "gender") makePieceGender(card, piece, step.data);
   });
 
-  // Under the last question: the area's main button again, so there's no need to scroll back up
+  if (!area.more) return;
+  // Under the last question: the place's button again, so there's no need to scroll back up
   const more = document.createElement("li");
   more.className = "quiz-more";
-  const moreButton = document.createElement("button");
-  moreButton.type = "button";
-  moreButton.textContent = moreLabel;
-  moreButton.addEventListener("click", function () {
-    area.button.click();
-    area.status.scrollIntoView({ behavior: "smooth", block: "center" });
-  });
-  more.append(moreButton);
+  more.append(makeButton(area.moreLabel, "", function () { area.more(); }));
   area.list.append(more);
 }
-
-function showStoryQuestions(story) {
-  showStoryCards(storySteps(story), storyQuiz, "Write a new story", false);
-}
-
-// When the language changes: Practice shows that language's newest story,
-// Review's old questions go, and History lists that language's stories
-function showStoryForLanguage() {
-  showSeasonHeader();
-  if (storyLanguageShown === myLanguage) return;
-  storyLanguageShown = myLanguage;
-  storyView.innerHTML = "";
-  storyQuizList.innerHTML = "";
-  showQuizStatus(storyBeingWritten && storyBeingWritten !== myLanguage
-    ? "Still writing the " + languageLabel(storyBeingWritten) + " story…" : "", storyQuiz);
-  storyButton.disabled = Boolean(storyBeingWritten);
-  storyShown = newestStory(myLanguage);
-  if (storyShown) showStory(storyShown);
-  storyReviewList.innerHTML = "";
-  showQuizStatus("", storyReviewQuiz);
-  drawStoryLevelFilters();
-  showStoryHistory();
-}
-storyButton.addEventListener("click", async function () {
-  if (!myLanguage) {
-    showQuizStatus("Choose a language at the top first.", storyQuiz);
-    return;
-  }
-  if (!openaiKey) {
-    showQuizStatus("Add your OpenAI API key in Settings → OpenAI first.", storyQuiz);
-    return;
-  }
-  const language = myLanguage;
-  const level = myLevel || "A2"; // No level picked: a gentle A2
-  storyButton.disabled = true;
-  storyBeingWritten = language;
-  storyView.innerHTML = "";
-  storyQuizList.innerHTML = "";
-  const mood = storyMood;
-  showQuizStatus("Writing " + (/^[aeiou]/i.test(STORY_MOODS[mood].label) ? "an " : "a ") +
-    STORY_MOODS[mood].label.toLowerCase() + " " + level + " " + seasonToday() + " story…", storyQuiz);
-  try {
-    const story = await askForStory(language, level, mood);
-    // Every story is kept (History and Review use them), with its pictures
-    storyHistory.push(story);
-    save("storyHistory", storyHistory, true);
-    storyBeingWritten = null;
-    storyButton.disabled = false;
-    if (language === myLanguage) {
-      storyShown = story;
-      showStory(story);
-      drawStoryLevelFilters();
-      showStoryHistory();
-    } else {
-      showQuizStatus("", storyQuiz); // Clears "Still writing the … story"
-      drawStoryPictures(story); // Ready for when you switch back to that language
-    }
-  } catch (error) {
-    storyBeingWritten = null;
-    storyButton.disabled = false;
-    if (language === myLanguage) {
-      showQuizStatus(error.message, storyQuiz);
-      if (storyShown) showStory(storyShown); // Keep the story you had
-    }
-  }
-});
 
 
 // ----- History's level filter -----
@@ -6772,13 +6822,9 @@ storyButton.addEventListener("click", async function () {
 // Remembered with the rest of the view.
 let storyLevelFilter = loadSaved("view", {}).storyLevelFilter || "all";
 
-function storiesInLanguage() {
-  return storyHistory.filter(function (story) { return story.language === myLanguage; });
-}
-
 function storiesForFilter() {
-  return storiesInLanguage().filter(function (story) {
-    return storyLevelFilter === "all" || story.level === storyLevelFilter;
+  return piecesInLanguage(myLanguage).filter(function (piece) {
+    return storyLevelFilter === "all" || piece.level === storyLevelFilter;
   });
 }
 
@@ -6799,13 +6845,12 @@ function drawStoryLevelFilters() {
 }
 
 
-// ----- Review: questions mixed from past stories -----
+// ----- Review: questions mixed from past texts -----
 // The same conditions as Review in Study: the shared level (How Deep Today?, A2 if none),
-// up to REVIEW_ENTRIES random stories at that level, QUESTIONS_PER_SET questions, no kind more than
+// up to REVIEW_ENTRIES random texts at that level, QUESTIONS_PER_SET questions, no kind more than
 // MAX_SAME_TYPE times, one gender question at A1-A2 (sometimes at B1-B2, never at C1-C2 or in a
 // language without genders), no reading at A1, never the same kinds in the same order twice in a row,
-// and the questions spread over different stories. No GPT and no new pictures: the questions saved
-// with each story are asked again.
+// and the questions spread over different texts. No GPT: the questions saved with each text are asked again.
 let lastStoryReviewPlan = "";
 
 const storyReviewList = document.getElementById("story-review-list");
@@ -6814,41 +6859,42 @@ const storyReviewQuiz = {
   status: document.getElementById("story-review-status"),
   button: document.getElementById("make-story-review"),
   score: null,
+  more: function () {
+    storyReviewQuiz.button.click();
+    storyReviewQuiz.status.scrollIntoView({ behavior: "smooth", block: "center" });
+  },
+  moreLabel: "New set of questions",
 };
 storyReviewList.quizArea = storyReviewQuiz;
 
-// Every question a story can give: its picture and true/false questions, the reading question,
-// match, order, and a gender question about one of its nouns
-function storyCandidates(story) {
+// Every question a text can give
+function storyCandidates(piece) {
   const candidates = [];
-  const add = function (kind, data) { candidates.push({ kind: kind, data: data, story: story }); };
-  story.picture_questions.forEach(function (question) { add("pick", question); });
-  story.true_false.forEach(function (question) { add("truth", question); });
-  if (story.reading && !NO_READING_LEVELS.includes(story.level)) add("reading", story.reading);
-  add("match");
-  add("order");
-  if (genderChoices(story, story.level).length > 0) {
-    const nouns = story.scenes.map(function (scene, index) { return scene.word_gender ? index : -1; })
-      .filter(function (index) { return index >= 0; });
-    if (nouns.length > 0) add("gender", nouns[Math.floor(Math.random() * nouns.length)]);
+  const add = function (kind, data) { candidates.push({ kind: kind, data: data, story: piece }); };
+  piece.true_false.forEach(function (question) { add("truth", question); });
+  if (!NO_READING_LEVELS.includes(piece.level)) {
+    pieceReadings(piece).forEach(function (question) { add("reading", question); });
   }
+  if (pieceWords(piece).length >= 2) add("match");
+  const gender = pieceGenderWord(piece, true);
+  if (gender) add("gender", gender);
   return candidates;
 }
 
 // Pick the set, following the rules above
-function pickStoryReviewSteps(stories, level) {
+function pickStoryReviewSteps(pieces, level) {
   const all = [];
-  stories.forEach(function (story) { all.push(...storyCandidates(story)); });
+  pieces.forEach(function (piece) { all.push(...storyCandidates(piece)); });
   let plan = [];
   for (let attempt = 0; attempt < 30; attempt++) {
     let pool = shuffled(all, true);
     plan = [];
     const counts = {};
-    const storyUse = new Map();
+    const pieceUse = new Map();
     const take = function (step) {
       plan.push(step);
       counts[step.kind] = (counts[step.kind] || 0) + 1;
-      storyUse.set(step.story, (storyUse.get(step.story) || 0) + 1);
+      pieceUse.set(step.story, (pieceUse.get(step.story) || 0) + 1);
     };
     // A1-A2: exactly one gender question (if there is one); B1-B2: gender like any other kind
     if (ONE_GENDER_LEVELS.includes(level)) {
@@ -6861,9 +6907,9 @@ function pickStoryReviewSteps(stories, level) {
         return !plan.includes(step) && (counts[step.kind] || 0) < MAX_SAME_TYPE;
       });
       if (choices.length === 0) break;
-      // Prefer the stories used least so far, so the set mixes them
-      const least = Math.min(...choices.map(function (step) { return storyUse.get(step.story) || 0; }));
-      const best = choices.filter(function (step) { return (storyUse.get(step.story) || 0) === least; });
+      // Prefer the texts used least so far, so the set mixes them
+      const least = Math.min(...choices.map(function (step) { return pieceUse.get(step.story) || 0; }));
+      const best = choices.filter(function (step) { return (pieceUse.get(step.story) || 0) === least; });
       take(best[Math.floor(Math.random() * best.length)]);
     }
     plan = shuffled(plan, true);
@@ -6880,37 +6926,36 @@ storyReviewQuiz.button.addEventListener("click", function () {
     return;
   }
   const level = myLevel || "A2"; // No level picked: a gentle A2, like Study
-  const stories = shuffled(storiesInLanguage().filter(function (story) { return story.level === level; }), true)
+  const pieces = shuffled(piecesInLanguage(myLanguage).filter(function (piece) { return piece.level === level; }), true)
     .slice(0, REVIEW_ENTRIES);
   storyReviewList.innerHTML = "";
-  if (stories.length === 0) {
-    showQuizStatus("No " + level + " stories in " + languageLabel(myLanguage) + " yet. Write one in Practice, " +
+  if (pieces.length === 0) {
+    showQuizStatus("Nothing at " + level + " in " + languageLabel(myLanguage) + " yet. Explore a topic on the Map, " +
       "or choose another level.", storyReviewQuiz);
     return;
   }
-  const steps = pickStoryReviewSteps(stories, level);
-  stories.forEach(function (story) { drawStoryPictures(story); }); // Saved pictures (missing ones drawn once)
-  showQuizStatus(level + " · mixed review · from " + stories.length + (stories.length === 1 ? " story" : " stories"),
+  const steps = pickStoryReviewSteps(pieces, level);
+  showCards(steps, storyReviewQuiz, true);
+  showQuizStatus(level + " · mixed review · from " + pieces.length + (pieces.length === 1 ? " text" : " texts"),
     storyReviewQuiz);
-  showStoryCards(steps, storyReviewQuiz, "New set of questions", true);
 });
 
 
-// ----- History: every past story, by level -----
+// ----- History: every past text, by level -----
 const storyHistoryList = document.getElementById("story-history-list");
 const storyHistoryEmpty = document.getElementById("story-history-empty");
-let confirmingStoryId = null; // The story waiting for "Delete it?"
+let confirmingStoryId = null; // The text waiting for "Delete it?"
 
 function showStoryHistory() {
   storyHistoryList.innerHTML = "";
-  const stories = storiesForFilter().slice().reverse(); // Newest first
-  storyHistoryEmpty.hidden = stories.length > 0;
-  storyHistoryEmpty.textContent = "No " + (storyLevelFilter === "all" ? "" : storyLevelFilter + " ") + "stories " +
-    (myLanguage ? "in " + languageLabel(myLanguage) + " " : "") + "yet. Write one in Practice.";
+  const pieces = storiesForFilter().slice().reverse(); // Newest first
+  storyHistoryEmpty.hidden = pieces.length > 0;
+  storyHistoryEmpty.textContent = "Nothing " + (storyLevelFilter === "all" ? "" : "at " + storyLevelFilter + " ") +
+    (myLanguage ? "in " + languageLabel(myLanguage) + " " : "") + "yet. Explore a topic on the Map, or get today's read.";
 
   // Grouped by level, A1 first (a heading only under All: with one level chosen, the button says it)
   ["A1", "A2", "B1", "B2", "C1", "C2"].forEach(function (level) {
-    const group = stories.filter(function (story) { return story.level === level; });
+    const group = pieces.filter(function (piece) { return piece.level === level; });
     if (group.length === 0) return;
     if (storyLevelFilter === "all") {
       const heading = document.createElement("h3");
@@ -6919,95 +6964,109 @@ function showStoryHistory() {
     }
     const list = document.createElement("ul");
     list.className = "story-history-group";
-    group.forEach(function (story) { list.append(makeHistoryRow(story)); });
+    group.forEach(function (piece) { list.append(makeHistoryRow(piece)); });
     storyHistoryList.append(list);
   });
 }
 
-// One past story: its first picture, title, "winter · eerie", and Open / Delete
-function makeHistoryRow(story) {
+// One past text: its title, "Dialogue · Health · At the pharmacy", and Open / Delete
+function makeHistoryRow(piece) {
   const row = document.createElement("li");
   row.className = "story-history-row";
-  if (story === storyShown) row.classList.add("selected");
-
-  const picture = makePictureTile(story, 0, false);
-  picture.classList.add("story-thumb");
-  drawStoryPictures(story, true); // Only the saved picture: History never pays for drawing
+  if (piece === historyPlace.shown) row.classList.add("selected");
 
   const words = document.createElement("div");
   words.className = "story-history-words";
   const title = document.createElement("p");
   title.className = "story-history-title type-reading";
-  title.textContent = story.title;
+  title.textContent = piece.title;
   const about = document.createElement("p");
   about.className = "hint story-history-about";
-  about.textContent = [story.season, STORY_MOODS[story.mood] ? STORY_MOODS[story.mood].label.toLowerCase() : ""]
-    .filter(Boolean).join(" · ");
+  about.textContent = pieceLabel(piece, false);
   words.append(title, about);
 
   const actions = document.createElement("div");
   actions.className = "story-history-actions";
-  if (confirmingStoryId === story.id) {
+  if (confirmingStoryId === piece.id) {
     actions.append(
       makeButton("Delete it?", "filter-button story-confirm-label", function () {}),
-      makeButton("Yes", "filter-button", function () { deleteStory(story); }),
+      makeButton("Yes", "filter-button", function () { deleteStory(piece); }),
       makeButton("No", "filter-button", function () { confirmingStoryId = null; showStoryHistory(); }),
     );
     actions.firstChild.disabled = true;
   } else {
     actions.append(
-      makeButton("Open", "filter-button", function () { openStory(story); }),
-      makeButton("Delete", "filter-button", function () { confirmingStoryId = story.id; showStoryHistory(); }),
+      makeButton("Open", "filter-button", function () { openStory(piece); }),
+      makeButton("Delete", "filter-button", function () { confirmingStoryId = piece.id; showStoryHistory(); }),
     );
   }
-  row.append(picture, words, actions);
+  row.append(words, actions);
   return row;
 }
 
-// Open a past story in Practice, to read it and answer its questions again
-function openStory(story) {
-  storyShown = story;
-  showQuizStatus("", storyQuiz);
-  showStory(story);
-  showSubtab("season-panel");
-  saveView();
-  window.scrollTo({ top: document.getElementById("stories-nav").offsetTop - 8, behavior: "smooth" });
+// Open a past text above the list, to read it and answer its questions again
+function openStory(piece) {
+  showPiece(piece, historyPlace);
+  const close = makeButton("Close", "filter-button piece-close", function () {
+    clearPlace(historyPlace);
+    showStoryHistory();
+  });
+  historyPlace.view.prepend(close);
+  showStoryHistory();
+  historyPlace.view.closest(".panel-scroll").scrollTop = 0;
+  historyPlace.view.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
-// Remove a story and its pictures for good
-function deleteStory(story) {
+// Remove a text for good (with its known words, and an old story's saved pictures)
+function deleteStory(piece) {
   confirmingStoryId = null;
-  storyHistory = storyHistory.filter(function (other) { return other !== story; });
+  storyHistory = storyHistory.filter(function (other) { return other !== piece; });
   save("storyHistory", storyHistory);
-  story.scenes.forEach(function (scene, index) {
-    const key = pictureKey(story, index);
-    removeAudioFile(key);
-    const link = storyPictures.get(key);
-    if (link && link !== "failed") URL.revokeObjectURL(link);
-    storyPictures.delete(key);
-  });
-  if (storyShown === story) {
-    // It was in Practice: show the newest one left instead
-    storyShown = newestStory(myLanguage);
-    storyView.innerHTML = "";
-    storyQuizList.innerHTML = "";
-    if (storyShown) showStory(storyShown);
+  if (knownByEntry[piece.id]) {
+    delete knownByEntry[piece.id];
+    save("knownByEntry", knownByEntry, true);
   }
+  if (pieceKind(piece) === "story") {
+    piece.scenes.forEach(function (scene, index) { removeAudioFile(piece.id + "#pic" + (index + 1)); });
+  }
+  [mapPlace, historyPlace].forEach(function (place) { if (place.shown === piece) clearPlace(place); });
+  if (todayPlace.shown === piece) showToday();
   drawStoryLevelFilters();
   showStoryHistory();
+  drawTopicMap();
 }
 
-// Opening Review or History shows the latest (a new story may have been written meanwhile)
+// Opening a subtab shows the latest (a new text, or new Word Focus words, may have come meanwhile)
 window.whenStorySubtabShown = function (panelId) {
+  if (panelId === "explore-map-panel") drawTopicMap();
+  if (panelId === "explore-today-panel") showToday();
   if (panelId === "story-history-panel" || panelId === "story-review-panel") {
     drawStoryLevelFilters();
     showStoryHistory();
   }
 };
+// Opening the Explore tab itself redraws the map too
+document.querySelector('.tab[data-tab="stories-tab"]').addEventListener("click", drawTopicMap);
+
+// When the language changes: a new map, that language's read for today, and its History
+let exploreLanguageShown = null;
+function showStoryForLanguage() {
+  if (exploreLanguageShown === myLanguage) return;
+  exploreLanguageShown = myLanguage;
+  chosenTopic = null;
+  topicActions.hidden = true;
+  if (!pieceBeingWritten) clearPlace(mapPlace);
+  clearPlace(historyPlace);
+  drawTopicMap();
+  showToday();
+  storyReviewList.innerHTML = "";
+  showQuizStatus("", storyReviewQuiz);
+  drawStoryLevelFilters();
+  showStoryHistory();
+}
 
 // Language changes are noticed in clearPracticeIfEntryChanged, which can run before this part is read
 window.showStoryForLanguage = showStoryForLanguage;
-showSeasonHeader();
 showStoryForLanguage();
 
 
@@ -7018,8 +7077,8 @@ showStoryForLanguage();
 // The theme is left out too: it belongs to the device, so a restore never changes it
 // (and a "theme" inside an older backup is simply ignored).
 const BACKUP_KEYS = ["sentences", "audioLibrary", "myLanguage", "myLanguages", LEVEL_KEY,
-  "practiceTarget", "audioLoops", "audioSpeed", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong", "storyHistory", "seasonStories", "storyMood"];
-// ("storyHistory" holds the story texts; their pictures stay on this device and are drawn again when missing.
+  "practiceTarget", "audioLoops", "audioSpeed", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong", "storyHistory", "seasonStories"];
+// ("storyHistory" holds Explore's dialogues and reads, and the old stories as text.
 //  "seasonStories" is the old format: it only exists in older backups, and is moved over after the restore)
 // ("knownWords" is the old format: it only exists in older backups, and is moved over after the restore)
 

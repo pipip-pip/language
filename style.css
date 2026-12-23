@@ -4125,8 +4125,7 @@ button[aria-disabled="true"] {
 }
 
 /* ===== Practice: target (Noun / Verb / Adjective) ===== */
-#practice-target,
-#story-mood {
+#practice-target {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -4769,22 +4768,119 @@ button[aria-disabled="true"] {
   font-weight: 600;
 }
 
-/* ===== Seasons: illustrated story and picture questions =====
+/* ===== Explore: topic map, dialogues and daily reads =====
    Shared sizes only: themes change the colours through their variables, never the layout */
-/* "Write a story": centred under the choices, like the other Stories buttons, with room around it */
-#make-story {
+
+/* The topic tiles: four in a row, three on a tablet, two on a phone */
+#topic-map {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 18px;
+}
+
+.topic-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  min-height: 84px;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+}
+
+/* The tapped topic: a ring (a box-shadow, so nothing moves) */
+.topic-tile.selected {
+  box-shadow: 0 0 0 2px var(--accent-ink);
+}
+
+/* A topic you haven't met yet: see-through with a dashed edge */
+.topic-tile.untouched {
+  background: transparent;
+  border-style: dashed;
+}
+
+.topic-tile-name {
+  font-weight: var(--ui-strong-weight);
+}
+
+/* How many words you've met: a thin bar that fills up */
+.topic-bar {
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.topic-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.topic-tile-count {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* "Try next" on the topic you've met least */
+.topic-next {
+  align-self: flex-start;
+  padding: 0 6px;
+  border-radius: var(--radius-small);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 12px;
+  line-height: 20px;
+}
+
+@media (max-width: 760px) {
+  #topic-map {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  #topic-map {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* The chosen topic's name with Dialogue and Read under it, centred */
+#topic-actions {
+  margin-top: 4px;
+  text-align: center;
+}
+
+.topic-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+
+/* "Get today's read": centred under the level, like the other Explore buttons */
+#make-today {
   display: block;
   margin: 22px auto 0;
 }
 
-/* The story and questions start under a thin line, so they never look stuck to the button
-   when they scroll up to it */
-#season-panel .panel-scroll {
+/* The text and questions start under a thin line, so they never look stuck to the buttons
+   when they scroll up to them */
+#explore-map-panel .panel-scroll,
+#explore-today-panel .panel-scroll {
   margin-top: 18px;
   border-top: 1px solid var(--line);
 }
 
-#story-quiz {
+.piece-quiz,
+#story-review-list {
   list-style: none;
   margin: 12px 0 0;
   padding: 0;
@@ -4795,18 +4891,31 @@ button[aria-disabled="true"] {
   margin-top: 18px;
 }
 
-#story-review-list {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-}
-
-/* Review cards: which story the question comes from, under the instruction */
+/* Review cards: which text the question comes from, under the instruction */
 .story-from {
   padding-top: 0;
 }
 
-/* History: one row per story, grouped under level headings */
+/* Review: the line of the text a question is about */
+.piece-context {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: calc(16px * var(--text-scale));
+  unicode-bidi: plaintext;
+}
+
+/* History: an opened text sits above the list, with a line under it */
+#history-view:not(:empty) {
+  margin-top: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.piece-close {
+  margin-top: 4px;
+}
+
+/* History: one row per text, grouped under level headings */
 .story-history-group {
   list-style: none;
   margin: 0 0 8px;
@@ -4815,10 +4924,10 @@ button[aria-disabled="true"] {
 
 .story-history-row {
   display: grid;
-  grid-template-columns: 64px 1fr auto;
+  grid-template-columns: 1fr auto;
   gap: 12px;
   align-items: center;
-  padding: 8px;
+  padding: 8px 8px 8px 12px;
   margin-bottom: 8px;
   background: var(--input-bg);
   border: 1px solid var(--input-border);
@@ -4826,18 +4935,9 @@ button[aria-disabled="true"] {
   border-radius: var(--radius);
 }
 
-/* The story that's open in Practice */
+/* The text that's open above the list */
 .story-history-row.selected {
   border-left-color: var(--accent-ink);
-}
-
-.story-thumb {
-  width: 64px;
-}
-
-/* Small picture: the short description is too long to fit, so only the picture or a plain square shows */
-.story-thumb .story-picture-caption {
-  display: none;
 }
 
 .story-history-title {
@@ -4862,14 +4962,13 @@ button[aria-disabled="true"] {
   background: none;
 }
 
-/* Phones: the buttons go under the title, beside the picture */
+/* Phones: the buttons go under the title */
 @media (max-width: 600px) {
   .story-history-row {
-    grid-template-columns: 64px 1fr;
+    grid-template-columns: 1fr;
   }
 
   .story-history-actions {
-    grid-column: 2;
     justify-content: flex-start;
   }
 }
@@ -4879,6 +4978,7 @@ button[aria-disabled="true"] {
   display: none;
 }
 
+/* The text: folds away when the questions start */
 .story-details {
   margin-top: 12px;
 }
@@ -4893,42 +4993,19 @@ button[aria-disabled="true"] {
   margin: 8px 0 0;
   font-size: calc(21px * var(--text-scale));
   font-weight: var(--reading-strong-weight);
-}
-
-.story-details > .hint {
-  margin: 0 0 12px;
-}
-
-/* One scene: the picture beside its text (stacked on a phone) */
-.story-scene {
-  display: grid;
-  grid-template-columns: 200px 1fr;
-  gap: 16px;
-  align-items: start;
-  padding: 12px;
-  margin-bottom: 12px;
-  background: var(--input-bg);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius);
-}
-
-.story-text {
-  margin: 0 0 8px;
-  font-size: calc(18px * var(--text-scale));
   unicode-bidi: plaintext;
 }
 
-.story-tools {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 8px;
+.piece-about {
+  margin: 0 0 12px;
 }
 
-.story-translation {
-  margin: 0 0 8px;
-  color: var(--muted);
-  font-size: calc(14px * var(--text-scale));
+.piece-word-count {
+  margin: 12px 0 0;
+}
+
+.piece-hint {
+  margin: 2px 0 8px;
 }
 
 .story-start {
@@ -4936,128 +5013,334 @@ button[aria-disabled="true"] {
   text-align: center;
 }
 
-.story-redraw {
-  margin-bottom: 8px;
-}
-
-/* A picture: always square, with a short description until it's drawn */
-.story-picture {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  aspect-ratio: 1;
-  padding: 0;
-  overflow: hidden;
-  background: var(--soft);
-  color: var(--text);
-  border: 1px solid var(--input-border);
-  border-radius: var(--radius-small);
-}
-
-button.story-picture {
+/* Lines you can tap for their English */
+.piece-line {
   cursor: pointer;
 }
 
-button.story-picture:disabled {
-  cursor: default;
-  opacity: 1;
+.piece-translation {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: calc(14px * var(--text-scale));
 }
 
-.story-picture img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+/* An old story's scene: just its text now (the pictures are gone) */
+.story-scene {
+  padding: 12px;
+  margin: 12px 0;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
 }
 
-.story-picture-caption {
-  padding: 10px;
+.story-text {
+  margin: 0;
+  font-size: calc(18px * var(--text-scale));
+  unicode-bidi: plaintext;
+}
+
+.story-scene .quiz-glossary {
+  margin-bottom: 0;
+}
+
+/* ----- Dialogue: chat bubbles, first speaker on the left, second on the right ----- */
+.dialogue-setting {
+  margin: 0 0 12px;
+  color: var(--muted);
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chat-row {
+  display: flex;
+  flex-direction: column;
+  max-width: 85%;
+}
+
+.chat-row.left {
+  align-self: flex-start;
+}
+
+.chat-row.right {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.chat-name {
+  margin: 0 0 2px;
   color: var(--muted);
   font-size: 13px;
-  line-height: 1.4;
+}
+
+/* The two speakers: the same bubble, with a coloured edge on the side they speak from */
+.chat-bubble {
+  padding: 8px 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 14px;
+}
+
+.chat-row.left .chat-bubble {
+  border-left: 4px solid var(--accent-ink);
+  border-top-left-radius: 4px;
+}
+
+.chat-row.right .chat-bubble {
+  border-right: 4px solid var(--muted);
+  border-top-right-radius: 4px;
+}
+
+.chat-text {
+  margin: 0;
+  font-size: calc(18px * var(--text-scale));
+  unicode-bidi: plaintext;
+}
+
+/* ----- Read: a card that looks like its style ----- */
+.read-card {
+  padding: 16px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+}
+
+/* "LOCAL NEWS", "MENU", … */
+.read-kicker {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-size: 13px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+}
+
+.read-title {
+  margin: 0 0 12px;
+  font-size: calc(21px * var(--text-scale));
+  font-weight: var(--reading-strong-weight);
+  unicode-bidi: plaintext;
+}
+
+.read-line {
+  margin: 0 0 10px;
+}
+
+.read-text {
+  margin: 0;
+  font-size: calc(18px * var(--text-scale));
+  unicode-bidi: plaintext;
+}
+
+/* News: a bigger headline over a double line */
+.read-news .read-title {
+  padding-bottom: 8px;
+  border-bottom: 3px double var(--line);
+  font-size: calc(24px * var(--text-scale));
+}
+
+/* Menu: centred, with dotted lines between the dishes */
+.read-menu {
   text-align: center;
 }
 
-/* Right and wrong pictures get a ring in the quiz colours */
-.story-picture.right {
-  box-shadow: 0 0 0 3px #2e7d46;
+.read-menu .read-line {
+  padding-bottom: 8px;
+  border-bottom: 1px dotted var(--input-border);
 }
 
-.story-picture.wrong {
-  box-shadow: 0 0 0 3px #c0392b;
+/* Recipe: numbered steps */
+.read-recipe {
+  counter-reset: step;
 }
 
-/* True or false: one picture, not too big */
-.story-picture-single {
-  max-width: 260px;
-  margin-bottom: 10px;
+.read-recipe .read-line {
+  position: relative;
+  padding-left: 34px;
+  counter-increment: step;
 }
 
-/* The pictures to choose from: four in a row, two on a phone */
-.story-picture-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-  margin: 10px 0;
-}
-
-/* Story order: the number tapped on a picture */
-.story-badge {
+.read-recipe .read-line::before {
+  content: counter(step);
   position: absolute;
-  top: 6px;
-  left: 6px;
-  min-width: 28px;
-  height: 28px;
+  left: 0;
+  top: 4px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-text);
-  font-size: 15px;
-  line-height: 28px;
+  font-size: 13px;
+  line-height: 24px;
   text-align: center;
 }
 
-/* Match: the word placed on a picture */
-.story-label {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  bottom: 6px;
-  padding: 2px 6px;
+/* Notice and advert: centred, with a dashed or thicker frame */
+.read-notice,
+.read-advert {
+  text-align: center;
+}
+
+.read-notice {
+  border: 2px dashed var(--input-border);
+}
+
+.read-advert {
+  border: 2px solid var(--accent-ink);
+}
+
+/* Postcard: a dashed edge and the sender's name at the bottom right */
+.read-postcard {
+  border-style: dashed;
+}
+
+.read-sign {
+  margin: 8px 0 0;
+  text-align: right;
+  font-size: calc(18px * var(--text-scale));
+}
+
+/* Email: From and Subject over a line */
+.read-email-head {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+
+.read-email-head p {
+  margin: 0;
+}
+
+.read-email-label {
+  color: var(--muted);
+}
+
+.read-email-value {
+  font-size: calc(16px * var(--text-scale));
+}
+
+/* ----- The new words: underlined, tap for a small card ----- */
+/* A button inside the text that looks just like the text around it, with a line under it */
+.piece-word {
+  display: inline;
+  padding: 0;
+  margin: 0;
+  background: none;
+  color: inherit;
+  border: none;
+  border-bottom: 2px solid var(--accent-ink);
+  border-radius: 0;
+  box-shadow: none;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: none;
+  cursor: pointer;
+}
+
+/* Known words: a quiet dotted line instead */
+.piece-word.known {
+  border-bottom: 2px dotted var(--muted);
+}
+
+.piece-word.selected {
+  background: var(--selected-bg);
+}
+
+.piece-word-card {
+  align-self: stretch;
+  margin: 0 0 10px;
+  padding: 10px 12px;
+  text-align: left;
+  background: var(--input-bg);
+  border: 1px solid var(--accent-ink);
+  border-radius: var(--radius);
+  cursor: default;
+}
+
+.piece-word-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.piece-word-written {
+  font-size: calc(18px * var(--text-scale));
+  font-weight: var(--reading-strong-weight);
+}
+
+.piece-word-base {
+  font-size: calc(16px * var(--text-scale));
+}
+
+.piece-word-gender {
+  font-size: 13px;
+}
+
+.piece-word-meaning {
+  margin: 4px 0 8px;
+  font-size: 15px;
+}
+
+/* ----- Match: tap a word, then its meaning ----- */
+.match-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0;
+}
+
+.match-slot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 6px 10px;
+  text-align: left;
+  background: var(--soft);
+  color: var(--text);
+  border: 1px dashed var(--input-border);
+  border-radius: var(--radius-small);
+}
+
+.match-slot:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.match-slot.right {
+  border: 1px solid #2e7d46;
+}
+
+.match-slot.wrong {
+  border: 1px solid #c0392b;
+}
+
+.match-meaning {
+  color: var(--text);
+}
+
+/* The word placed on a meaning */
+.match-placed {
+  padding: 2px 8px;
   border-radius: var(--radius-small);
   background: var(--accent);
   color: var(--accent-text);
   font-size: calc(15px * var(--text-scale));
   line-height: 1.5;
-  text-align: center;
-  overflow-wrap: anywhere;
 }
 
-.story-badge.right,
-.story-label.right {
+.match-placed.right {
   background: #2e7d46;
   color: white;
 }
 
-.story-badge.wrong,
-.story-label.wrong {
+.match-placed.wrong {
   background: #c0392b;
   color: white;
-}
-
-@media (max-width: 600px) {
-  .story-scene {
-    grid-template-columns: 1fr;
-  }
-
-  .story-scene > .story-picture {
-    max-width: 320px;
-  }
-
-  .story-picture-grid {
-    grid-template-columns: repeat(2, 1fr);
-  }
 }
 
 /* The Source box with its ▾ list of earlier sources (looks like the language list) */
