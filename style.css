@@ -4987,6 +4987,11 @@ button[aria-disabled="true"] {
   margin: 0 0 12px;
 }
 
+/* "Local touch": the local dish, custom or expression explained, under the text */
+.piece-culture {
+  margin: 12px 0 0;
+}
+
 .piece-word-count {
   margin: 12px 0 0;
 }

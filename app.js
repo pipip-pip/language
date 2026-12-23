@@ -5736,6 +5736,34 @@ const READ_FORMATS = {
 const DIALOGUE_LINES = { A1: "6-8", A2: "6-8", B1: "8-10", B2: "8-12", C1: "10-14", C2: "10-14" };
 const READ_WORDS = { A1: "50-80", A2: "70-110", B1: "110-160", B2: "150-210", C1: "200-260", C2: "200-260" };
 
+// Where each language's texts happen, so they feel local instead of the same text in every language:
+// a Polish dialogue in a Kraków milk bar, a German one at a Viennese Heuriger, a Turkish one on a
+// Bosphorus ferry. One place is picked for every text (never the same one twice in a row).
+// English stays in the UK and Ireland, because the app writes British English.
+const LANGUAGE_PLACES = {
+  English: ["London", "Manchester or Liverpool", "Yorkshire", "Cornwall or Devon", "Edinburgh or Glasgow (Scotland)",
+    "Cardiff or rural Wales", "Belfast (Northern Ireland)", "Dublin or the west of Ireland"],
+  French: ["Paris", "Lyon", "Marseille or Provence", "Brittany", "Bordeaux or the south-west of France", "Alsace",
+    "Brussels or Wallonia (Belgium)", "Geneva or Lausanne (Switzerland)", "Montreal or Quebec City (Canada)"],
+  German: ["Berlin", "Munich or rural Bavaria", "Hamburg or the North Sea coast", "Cologne or the Rhineland",
+    "Dresden or Leipzig (Saxony)", "Stuttgart or the Black Forest (Swabia)", "Vienna (Austria)",
+    "a village in the Tyrolean Alps (Austria)", "Zurich or Bern (Switzerland)"],
+  Polish: ["Warsaw", "Kraków", "Gdańsk or the Baltic coast", "Wrocław", "Poznań", "Łódź", "Zakopane or the Tatras",
+    "Katowice or Silesia", "a village in Podlasie or Masuria", "Lublin"],
+  Turkish: ["Istanbul", "Ankara", "İzmir or the Aegean coast", "Antalya", "Trabzon or Rize (the Black Sea coast)",
+    "Cappadocia", "Gaziantep or the south-east", "Bursa", "Eskişehir"],
+};
+
+// A place for the next text in a language: not the place of the last one
+function pickPlace(language) {
+  const places = LANGUAGE_PLACES[language];
+  if (!places) return "";
+  const earlier = piecesInLanguage(language).filter(function (piece) { return piece.region; });
+  const last = earlier.length > 0 ? earlier[earlier.length - 1].region : "";
+  const choices = places.filter(function (place) { return place !== last; });
+  return choices[Math.floor(Math.random() * choices.length)];
+}
+
 // Everything read so far, oldest first: stories (old), dialogues and reads
 // (Before History existed only the last story per language was kept, in "seasonStories": it's moved over once.)
 let storyHistory = loadSaved("storyHistory", null);
@@ -5933,7 +5961,7 @@ const GLOSSARY_SCHEMA = {
   },
 };
 
-async function askForPiece(kind, language, level, topic, style) {
+async function askForPiece(kind, language, level, topic, style, region) {
   const isDialogue = kind === "dialogue";
   const guideLanguage = IMMERSION_LEVELS.includes(level) ? language : "English";
   const genders = NOUN_GENDERS[language] || [];
@@ -5951,6 +5979,23 @@ async function askForPiece(kind, language, level, topic, style) {
     return piece.title + (piece.setting ? " (" + piece.setting + ")" : "");
   });
   const examples = (TOPIC_EXAMPLES[topic] || []).slice(0, 8).join("; ");
+
+  // Make it local: a real place, its food, habits and ways of speaking, and a situation people
+  // there really talk about (not a textbook scene that could be in any language)
+  const localPart = region
+    ? "Make it truly local, never a generic text that could be translated into any language. It happens in " +
+      region + ": pick one real town, city or neighbourhood there (city = its name in English). Use what people " +
+      "there really eat, drink, buy, say and do: local dishes and drinks, typical shops, markets, transport and " +
+      "products, local customs, holidays and habits, and everyday colloquial expressions and set phrases that " +
+      "native speakers really use (kept simple enough for " + level + "). Use the standard " + language + ", with " +
+      "the local words people there use where it's natural. Base the situation on something people there really " +
+      "talk about: the kind of thing found on local forums, social media, local news and reviews written in " +
+      language + ". People's names are typical there. Nothing from other countries."
+    : "";
+  const localWordsPart = region
+    ? " At least 2 of the new words must be specific to this place: a local dish or drink, product, custom, or a " +
+      "colloquial expression or idiom; for those, meaning = a short English explanation (up to 8 words)."
+    : "";
 
   const textPart = isDialogue
     ? "Write a dialogue between two people, " + DIALOGUE_LINES[level] + " lines, the two speakers taking turns. " +
@@ -5992,14 +6037,16 @@ async function askForPiece(kind, language, level, topic, style) {
           " (A1-A2: very simple sentences of 5-10 words, mostly present tense; B1-B2: richer, with past and future; " +
           "C1-C2: natural and advanced). The topic is " + topic + " (things like: " + examples + "). The aim is to " +
           "show the learner NEW, useful everyday words of this topic in a natural, realistic situation. " +
+          localPart + " culture_note = 1-2 short English sentences explaining the most local thing in the text " +
+          "(a dish, custom, place or expression) to someone from abroad. " +
           (oldTitles.length > 0 ? "Earlier texts on this topic (make this one about a different situation): " +
             oldTitles.join("; ") + ". " : "") + "\n\n" + textPart + "\n\n" +
           "new_words: 5-8 useful words or short fixed phrases from the text that belong to this topic and that a " +
           level + " learner probably doesn't know yet. Never a word from the learner's known list or already-met " +
           "list. word = exactly as it is written in the text (same form, same letters), so it can be found there; " +
           "base = its dictionary form; meaning = a short English meaning (1-4 words); " + genderPart + " line = the " +
-          "number of the line it is in (1 = the first line). Keep the rest of the text easy for " + level +
-          ", so the new words stand out.\n\n" +
+          "number of the line it is in (1 = the first line)." + localWordsPart + " Keep the rest of the text easy " +
+          "for " + level + ", so the new words stand out.\n\n" +
           "true_false: exactly " + truthCount + " statements in " + language + ", each about a different line " +
           "(line = its number). Make about half true and half false; a false one changes one clear detail. " +
           "translation = English; explanation in " + guideLanguage + ".\n" + readingPart + "\n" +
@@ -6022,6 +6069,8 @@ async function askForPiece(kind, language, level, topic, style) {
           type: "object",
           properties: {
             title: { type: "string" },
+            city: { type: "string" },
+            culture_note: { type: "string" },
             setting: { type: "string" },
             from: { type: "string" },
             people: { type: "array", items: { type: "string" } },
@@ -6096,7 +6145,8 @@ async function askForPiece(kind, language, level, topic, style) {
               additionalProperties: false,
             },
           },
-          required: ["title", "setting", "from", "people", "lines", "new_words", "true_false", "reading", "instructions"],
+          required: ["title", "city", "culture_note", "setting", "from", "people", "lines", "new_words", "true_false",
+            "reading", "instructions"],
           additionalProperties: false,
         },
       },
@@ -6156,6 +6206,9 @@ async function askForPiece(kind, language, level, topic, style) {
   piece.id = kind + "-" + Date.now();
   piece.kind = kind;
   piece.style = style || ""; // Reads: news, menu, email, …
+  piece.region = region || ""; // The place it was asked for (piece.city: the town GPT chose there)
+  piece.city = (piece.city || "").trim();
+  piece.culture_note = (piece.culture_note || "").trim();
   piece.topic = topic;
   piece.language = language;
   piece.level = level;
@@ -6200,15 +6253,16 @@ async function writePiece(kind, topic, place, daily) {
   const language = myLanguage;
   const level = myLevel || "A2"; // No level picked: a gentle A2
   const style = kind === "read" ? pickReadStyle(topic) : "";
+  const region = pickPlace(language);
   pieceBeingWritten = true;
   showWritingButtons();
   clearPlace(place);
   showQuizStatus("Writing " + withArticle(level) + " " +
     (kind === "dialogue" ? "dialogue" : READ_FORMATS[style].label.toLowerCase()) +
-    " about " + topic.toLowerCase() + "…", place);
+    " about " + topic.toLowerCase() + (region ? ", set in " + region : "") + "…", place);
   place.status.scrollIntoView({ behavior: "smooth", block: "nearest" });
   try {
-    const piece = await askForPiece(kind, language, level, topic, style);
+    const piece = await askForPiece(kind, language, level, topic, style, region);
     piece.daily = Boolean(daily);
     storyHistory.push(piece);
     save("storyHistory", storyHistory, true);
@@ -6303,6 +6357,15 @@ function showPiece(piece, place, moreLabel, more) {
   } else {
     const tools = makeWordTools(piece);
     details.append(kind === "dialogue" ? makeDialogueView(piece, tools) : makeReadView(piece, tools));
+    // "Local touch: Pierogi ruskie are dumplings with potato and cheese…" (texts written before this have none)
+    if (piece.culture_note) {
+      const note = document.createElement("p");
+      note.className = "quiz-glossary piece-culture";
+      const label = document.createElement("b");
+      label.textContent = "Local touch: ";
+      note.append(label, piece.culture_note);
+      details.append(note);
+    }
     const hint = document.createElement("p");
     hint.className = "hint piece-hint";
     hint.textContent = "Tap an underlined word to see what it means. Tap a line to see it in English.";
@@ -6331,9 +6394,9 @@ function showPiece(piece, place, moreLabel, more) {
 function pieceLabel(piece, full) {
   const kind = pieceKind(piece);
   let parts;
-  if (kind === "dialogue") parts = ["Dialogue", piece.topic, piece.setting];
+  if (kind === "dialogue") parts = ["Dialogue", piece.topic, piece.setting, piece.city];
   else if (kind === "read") {
-    parts = [READ_FORMATS[piece.style] ? READ_FORMATS[piece.style].label : "Read", piece.topic,
+    parts = [READ_FORMATS[piece.style] ? READ_FORMATS[piece.style].label : "Read", piece.topic, piece.city,
       piece.daily ? "daily read" : ""];
   } else parts = ["Story", piece.season, piece.mood];
   if (full) parts.unshift(piece.level);
