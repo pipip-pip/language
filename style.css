@@ -5405,6 +5405,11 @@ button[aria-disabled="true"] {
   max-height: var(--panel-max, 80vh);
   overflow-y: auto;
   overscroll-behavior: contain; /* reaching the end doesn't start scrolling the page */
+  /* Room for the scrollbar: on a Mac it floats over the content, so it used to cover the right-hand
+     dialogue bubbles. The area reaches 12px into the box's padding (negative margin) and gives that
+     space back as padding, so the scrollbar sits in the empty margin and the text keeps its width. */
+  margin-right: -12px;
+  padding-right: 12px;
 }
 @media (max-width: 760px), (max-height: 900px) {
   #entry-list {
