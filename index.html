@@ -247,7 +247,7 @@
       <ul class="dropdown-menu" id="stories-language-menu"></ul>
     </div>
 
-    <!-- Smaller tabs inside Explore: Map (pick a topic), Today (one read a day),
+    <!-- Smaller tabs inside Explore: Map (pick a topic), Today (where new texts are read),
          Review (questions from past texts), History (everything, by level). They work like the subtabs in Study. -->
     <nav id="stories-nav" class="subtab-nav">
       <button type="button" class="subtab active" data-subtab="explore-map-panel">Map</button>
@@ -283,17 +283,14 @@
         </div>
       </div>
 
-      <div class="panel-scroll">
-      <p id="map-status" class="hint status-line" hidden></p>
-      <div id="map-view"></div>
-      <ol id="map-quiz" class="piece-quiz"></ol>
-      </div>
+      <!-- The text itself shows in Today (the app switches there), so every new text is read in one place -->
     </section>
 
-    <!-- Today: one short read a day, on a topic you've met little, in a different style each time -->
+    <!-- Today: where every new dialogue or read is shown, whether it was made here (on a topic you've met
+         little) or from a Map tile. It shows the latest one made today in this language at this level. -->
     <section class="box" id="explore-today-panel" hidden>
-      <h2>Today's read</h2>
-      <p class="hint">One short text a day, on a topic you've met little so far, in a different style each time: news, a menu, an email, a recipe…</p>
+      <h2>Today</h2>
+      <p class="hint">A dialogue or a short read on a topic you've met little so far, in a different style each time: news, a menu, an email, a recipe… Texts made from the Map show up here too.</p>
       <h3>How Deep Today?</h3>
       <div class="level-picker">
         <button class="level" data-level="A1">A1</button>
@@ -304,7 +301,10 @@
         <button class="level" data-level="C2">C2</button>
       </div>
 
-      <button type="button" id="make-today">Get today's read</button>
+      <div class="topic-buttons" id="today-buttons">
+        <button type="button" id="make-today-dialogue">Dialogue</button>
+        <button type="button" id="make-today-read">Read</button>
+      </div>
       <div class="panel-scroll">
       <p id="today-status" class="hint status-line" hidden></p>
       <div id="today-view"></div>

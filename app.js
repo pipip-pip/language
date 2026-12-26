@@ -3801,6 +3801,27 @@ const BRITISH_ENGLISH_RULE = "Whenever you write in English, use British English
   "(e.g. colour, organise, centre, practise as a verb, flat not apartment, holiday not vacation, mum not mom, " +
   "autumn not fall, 'single quotes' are fine). This never changes the text that is in another language.";
 
+// The owner's rule for every text GPT writes in the practice language (Practice questions, Explore texts,
+// example sentences): the standard language only, words that fit the level, and words people really use
+// every day. "Rare" means rare in everyday life, so even C1-C2 avoid old-fashioned or specialist words.
+const CEFR_LEVELS = ["A1", "A2", "B1", "B2", "C1", "C2"];
+const WORD_LEVEL_GUIDE = {
+  A1: "only the most basic, very frequent everyday words (about the 500-1,000 most common words)",
+  A2: "only common, frequent everyday words (about the 1,000-2,000 most common words)",
+  B1: "common everyday words (about the 2,000-3,000 most common words)",
+  B2: "words that are common in everyday life, news and work (about the 3,000-5,000 most common words)",
+  C1: "words an educated native speaker uses often, still common in daily life, news and work",
+  C2: "the full range an educated native speaker uses often, but still words used in everyday life",
+};
+function everydayWordsRule(language, level) {
+  return "Vocabulary rule for everything written in " + language + ": use the standard " + language +
+    " that a learner meets in textbooks, the news and everyday life everywhere. No dialect, no regional or local " +
+    "words, no regional spellings or forms, no slang and no idioms only some regions use. Every word must fit CEFR " +
+    "level " + level + ": " + (WORD_LEVEL_GUIDE[level] || WORD_LEVEL_GUIDE.A2) + ". Never use words that are rare " +
+    "in daily life: no old-fashioned, literary, poetic, technical or specialist words, and no words only used in " +
+    "one region.";
+}
+
 // Send a request to OpenAI and return its answer. If it fails, the error explains why in plain words.
 async function askOpenai(request) {
   request = Object.assign({}, request, {
@@ -4882,7 +4903,7 @@ async function askForExplanation(entry, sentenceText) {
           "points: 1 to 3 short, clear explanations of what is most worth noticing in this sentence's grammar " +
           "(title: a few words; explanation: 1-3 sentences).\n" +
           "example: one new sentence in the same language using the same pattern, at the learner's level, " +
-          "with its English translation.",
+          "with its English translation. " + everydayWordsRule(entry.language || "the sentence's language", level),
       },
       {
         role: "user",
@@ -5225,7 +5246,8 @@ async function askForQuestions(entry, level, target, plan) {
           ": passages, the sentence with the gap in a form question, options, answer_sentence and the noun in a " +
           "gender question. The instruction, the question about a reading passage and the explanation are in clear, " +
           "simple " + guideLanguage + ". Match CEFR level " + level + " in the exercise content: simple words and " +
-          "grammar for A1-A2, richer for B1-B2, natural and advanced for C1-C2. Keep everything short. Focus on " + words.focus + ". Reuse words from the " +
+          "grammar for A1-A2, richer for B1-B2, natural and advanced for C1-C2. " + everydayWordsRule(entry.language, level) +
+          " Keep everything short. Focus on " + words.focus + ". Reuse words from the " +
           "learner's sentence and stay on its topic. Every question has exactly one correct answer.\n\n" +
           "Write exactly " + plan.length + " questions, in this order:\n" +
           planPart + "\n" +
@@ -5922,9 +5944,9 @@ function chooseTopic(topic) {
 }
 
 
-// ----- Places where a text and its questions are shown: Map, Today and History -----
+// ----- Places where a text and its questions are shown: Today and History -----
 // Each works like the quiz areas in Practice (markAnswer finds the score through list.quizArea).
-// more: what the button under the last question does (none in Today and History).
+// more: what the button under the last question does (only in Today).
 function makePlace(prefix) {
   const place = {
     view: document.getElementById(prefix + "-view"),
@@ -5938,7 +5960,6 @@ function makePlace(prefix) {
   place.list.quizArea = place;
   return place;
 }
-const mapPlace = makePlace("map");
 const todayPlace = makePlace("today");
 const historyPlace = makePlace("history");
 
@@ -5980,21 +6001,17 @@ async function askForPiece(kind, language, level, topic, style, region) {
   });
   const examples = (TOPIC_EXAMPLES[topic] || []).slice(0, 8).join("; ");
 
-  // Make it local: a real place, its food, habits and ways of speaking, and a situation people
-  // there really talk about (not a textbook scene that could be in any language)
+  // Set it somewhere real: a real place, its food and habits, and a situation people there really
+  // talk about (not a textbook scene that could be anywhere). The language itself stays standard:
+  // no dialect or local words (owner's rule, see everydayWordsRule).
   const localPart = region
-    ? "Make it truly local, never a generic text that could be translated into any language. It happens in " +
-      region + ": pick one real town, city or neighbourhood there (city = its name in English). Use what people " +
-      "there really eat, drink, buy, say and do: local dishes and drinks, typical shops, markets, transport and " +
-      "products, local customs, holidays and habits, and everyday colloquial expressions and set phrases that " +
-      "native speakers really use (kept simple enough for " + level + "). Use the standard " + language + ", with " +
-      "the local words people there use where it's natural. Base the situation on something people there really " +
-      "talk about: the kind of thing found on local forums, social media, local news and reviews written in " +
-      language + ". People's names are typical there. Nothing from other countries."
-    : "";
-  const localWordsPart = region
-    ? " At least 2 of the new words must be specific to this place: a local dish or drink, product, custom, or a " +
-      "colloquial expression or idiom; for those, meaning = a short English explanation (up to 8 words)."
+    ? "Set it somewhere real, never a generic scene that could be anywhere. It happens in " + region + ": pick " +
+      "one real town, city or neighbourhood there (city = its name in English). Show what people there really " +
+      "eat, drink, buy and do: typical shops, markets, transport, customs, holidays and habits, and base the " +
+      "situation on something people there really talk about. People's names are typical there. Nothing from " +
+      "other countries. The place only shapes what happens: the language is the standard " + language +
+      ", never the local dialect or local words. A local dish or place may be named, but it is never one of the " +
+      "new words."
     : "";
 
   const textPart = isDialogue
@@ -6035,17 +6052,20 @@ async function askForPiece(kind, language, level, topic, style, region) {
         content:
           "You write a short text for a language learner, in " + language + ", at CEFR level " + level +
           " (A1-A2: very simple sentences of 5-10 words, mostly present tense; B1-B2: richer, with past and future; " +
-          "C1-C2: natural and advanced). The topic is " + topic + " (things like: " + examples + "). The aim is to " +
+          "C1-C2: natural and advanced). " + everydayWordsRule(language, level) + " The topic is " + topic + " (things like: " + examples + "). The aim is to " +
           "show the learner NEW, useful everyday words of this topic in a natural, realistic situation. " +
           localPart + " culture_note = 1-2 short English sentences explaining the most local thing in the text " +
-          "(a dish, custom, place or expression) to someone from abroad. " +
+          "(a dish, custom or place) to someone from abroad. " +
           (oldTitles.length > 0 ? "Earlier texts on this topic (make this one about a different situation): " +
             oldTitles.join("; ") + ". " : "") + "\n\n" + textPart + "\n\n" +
           "new_words: 5-8 useful words or short fixed phrases from the text that belong to this topic and that a " +
           level + " learner probably doesn't know yet. Never a word from the learner's known list or already-met " +
           "list. word = exactly as it is written in the text (same form, same letters), so it can be found there; " +
           "base = its dictionary form; meaning = a short English meaning (1-4 words); " + genderPart + " line = the " +
-          "number of the line it is in (1 = the first line)." + localWordsPart + " Keep the rest of the text easy " +
+          "number of the line it is in (1 = the first line). cefr = the CEFR level at which learners normally meet " +
+          "this word (A1, A2, B1, B2, C1 or C2). The new words are frequent, useful words of everyday life at " +
+          "about level " + level + " (cefr " + level + ", or one level below): never a rare, regional or " +
+          "specialist word, and never above " + level + ". Keep the rest of the text easy " +
           "for " + level + ", so the new words stand out.\n\n" +
           "true_false: exactly " + truthCount + " statements in " + language + ", each about a different line " +
           "(line = its number). Make about half true and half false; a false one changes one clear detail. " +
@@ -6097,8 +6117,9 @@ async function askForPiece(kind, language, level, topic, style, region) {
                   meaning: { type: "string" },
                   gender: { type: "string" },
                   line: { type: "integer" },
+                  cefr: { type: "string", enum: CEFR_LEVELS },
                 },
-                required: ["word", "base", "meaning", "gender", "line"],
+                required: ["word", "base", "meaning", "gender", "line", "cefr"],
                 additionalProperties: false,
               },
             },
@@ -6188,6 +6209,8 @@ async function askForPiece(kind, language, level, topic, style, region) {
   }).filter(function (item) {
     const key = knownKey(item);
     if (!item.word || item.line < 0 || seen.has(key) || knownSet.has(key)) return false;
+    // A word above the learner's level is too hard to be a new word here (GPT rates each word's level)
+    if (CEFR_LEVELS.indexOf(item.cefr) > CEFR_LEVELS.indexOf(level)) return false;
     seen.add(key);
     return true;
   }).slice(0, 8);
@@ -6237,11 +6260,16 @@ function withArticle(level) {
 let pieceBeingWritten = false; // Only one text is written at a time
 
 function showWritingButtons() {
-  [dialogueButton, readButton, todayButton].forEach(function (button) { button.disabled = pieceBeingWritten; });
+  [dialogueButton, readButton, todayDialogueButton, todayReadButton].forEach(function (button) {
+    button.disabled = pieceBeingWritten;
+  });
 }
 
-// Write a dialogue or read about a topic, save it, and show it in a place
-async function writePiece(kind, topic, place, daily) {
+// Write a dialogue or read about a topic, save it, and show it in Today.
+// Every new text is shown in Today (also the ones made from a Map tile), so there's one place to read them.
+// daily: made with Today's own buttons (on a topic you've met little), not from a Map tile.
+async function writePiece(kind, topic, daily) {
+  const place = todayPlace;
   if (!myLanguage) {
     showQuizStatus("Choose a language at the top first.", place);
     return;
@@ -6262,14 +6290,15 @@ async function writePiece(kind, topic, place, daily) {
     " about " + topic.toLowerCase() + (region ? ", set in " + region : "") + "…", place);
   place.status.scrollIntoView({ behavior: "smooth", block: "nearest" });
   try {
-    const piece = await askForPiece(kind, language, level, topic, style, region);
+    let piece = await askForPiece(kind, language, level, topic, style, region);
+    // Too few new words at the right level left after the check: ask once more for a better text
+    if (piece.new_words.length < 3) piece = await askForPiece(kind, language, level, topic, style, region);
     piece.daily = Boolean(daily);
     storyHistory.push(piece);
     save("storyHistory", storyHistory, true);
     showQuizStatus("", place);
     if (language === myLanguage) {
-      if (daily) showToday();
-      else showMapPiece(piece);
+      showToday();
       drawTopicMap();
       showStoryHistory();
     }
@@ -6280,28 +6309,31 @@ async function writePiece(kind, topic, place, daily) {
   showWritingButtons();
 }
 
-// In Map, with "Another dialogue about food" under the questions
-function showMapPiece(piece) {
-  showPiece(piece, mapPlace, "Another " + (piece.kind === "dialogue" ? "dialogue" : "read") + " about " +
-    piece.topic.toLowerCase(), function () { writePiece(piece.kind, piece.topic, mapPlace, false); });
+// Map's Dialogue / Read: go to Today first, so the text is written and read there
+function writeFromMap(kind) {
+  showSubtab("explore-today-panel");
+  saveView();
+  writePiece(kind, chosenTopic, false);
 }
+dialogueButton.addEventListener("click", function () { writeFromMap("dialogue"); });
+readButton.addEventListener("click", function () { writeFromMap("read"); });
 
-dialogueButton.addEventListener("click", function () { writePiece("dialogue", chosenTopic, mapPlace, false); });
-readButton.addEventListener("click", function () { writePiece("read", chosenTopic, mapPlace, false); });
 
+// ----- Today: where every new dialogue or read is shown -----
+const todayDialogueButton = document.getElementById("make-today-dialogue");
+const todayReadButton = document.getElementById("make-today-read");
 
-// ----- Today: one read a day -----
-const todayButton = document.getElementById("make-today");
-
-// Today's read in this language at this level (or null)
-function todaysRead(language, level) {
+// The newest dialogue or read made today in this language at this level (or null)
+function todaysPiece(language, level) {
   const today = todayForDateBox();
-  return storyHistory.find(function (piece) {
-    return piece.daily && piece.date === today && piece.language === language && piece.level === level;
-  }) || null;
+  const made = storyHistory.filter(function (piece) {
+    return piece.date === today && piece.language === language && piece.level === level &&
+      (piece.kind === "dialogue" || piece.kind === "read");
+  });
+  return made.length > 0 ? made[made.length - 1] : null;
 }
 
-// A topic you've met little (one of the 3 with the fewest words), not the same as the last daily read
+// A topic you've met little (one of the 3 with the fewest words), not the same as the last daily text
 function pickDailyTopic() {
   const dailies = piecesInLanguage(myLanguage).filter(function (piece) { return piece.daily; });
   const last = dailies.length > 0 ? dailies[dailies.length - 1].topic : "";
@@ -6310,21 +6342,27 @@ function pickDailyTopic() {
   return few[Math.floor(Math.random() * few.length)];
 }
 
+// Show today's newest text, with "Another dialogue about food" under its questions
 function showToday() {
-  const piece = myLanguage ? todaysRead(myLanguage, myLevel || "A2") : null;
-  todayButton.hidden = Boolean(piece);
+  const piece = myLanguage ? todaysPiece(myLanguage, myLevel || "A2") : null;
   if (piece && piece === todayPlace.shown) return; // Already on screen (with any answers given)
   if (!pieceBeingWritten) clearPlace(todayPlace);
-  if (piece) showPiece(piece, todayPlace);
+  if (piece) {
+    showPiece(piece, todayPlace, "Another " + (piece.kind === "dialogue" ? "dialogue" : "read") + " about " +
+      piece.topic.toLowerCase(), function () { writePiece(piece.kind, piece.topic, piece.daily); });
+  }
 }
 
-todayButton.addEventListener("click", function () {
+// Today's own Dialogue / Read: on a topic you've met little
+function writeToday(kind) {
   if (!myLanguage) {
     showQuizStatus("Choose a language at the top first.", todayPlace);
     return;
   }
-  writePiece("read", pickDailyTopic(), todayPlace, true);
-});
+  writePiece(kind, pickDailyTopic(), true);
+}
+todayDialogueButton.addEventListener("click", function () { writeToday("dialogue"); });
+todayReadButton.addEventListener("click", function () { writeToday("read"); });
 
 // A new level may have its own read today (the level buttons were set up earlier, so they run first)
 levelButtons.forEach(function (button) { button.addEventListener("click", showToday); });
@@ -7092,7 +7130,7 @@ function deleteStory(piece) {
   if (pieceKind(piece) === "story") {
     piece.scenes.forEach(function (scene, index) { removeAudioFile(piece.id + "#pic" + (index + 1)); });
   }
-  [mapPlace, historyPlace].forEach(function (place) { if (place.shown === piece) clearPlace(place); });
+  if (historyPlace.shown === piece) clearPlace(historyPlace);
   if (todayPlace.shown === piece) showToday();
   drawStoryLevelFilters();
   showStoryHistory();
@@ -7118,7 +7156,6 @@ function showStoryForLanguage() {
   exploreLanguageShown = myLanguage;
   chosenTopic = null;
   topicActions.hidden = true;
-  if (!pieceBeingWritten) clearPlace(mapPlace);
   clearPlace(historyPlace);
   drawTopicMap();
   showToday();

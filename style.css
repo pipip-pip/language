@@ -4860,9 +4860,9 @@ button[aria-disabled="true"] {
   gap: 6px;
 }
 
-/* "Get today's read" has no heading above it, so it gets the same 18px gap under the level
-   chips as "Mix it up" in Review */
-#make-today {
+/* Today's Dialogue / Read have no heading above them, so they get the same 18px gap under the
+   level chips as "Mix it up" in Review */
+#today-buttons {
   margin-top: 18px;
 }
 
