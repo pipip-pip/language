@@ -1805,6 +1805,7 @@ function makeEditRow(sentence, index) {
       return; // Don't allow an empty sentence (use ✕ to delete instead)
     }
     const edited = {
+      id: sentence.id, // Known words and "learning" are saved under this id, so it must stay the same
       text: newText,
       language: languageBox.value,
       // Topics added earlier are kept, plus a quick keyword guess until the AI model has found the best ones
@@ -1813,6 +1814,19 @@ function makeEditRow(sentence, index) {
       source: sourceBox.value.trim(),
       date: sentence.date, // The date it was first added stays the same
     };
+    // The word list and grammar belong to the exact text, so they're only kept if it didn't change
+    const sameLanguage = edited.language === sentence.language;
+    if (sameLanguage && newText === sentence.text) {
+      if (sentence.words) edited.words = sentence.words;
+      if (sentence.grammar) edited.grammar = sentence.grammar;
+    }
+    // Each explanation belongs to one sentence: keep those whose sentence is still in the text
+    if (sameLanguage && sentence.explanations) {
+      edited.explanations = {};
+      Object.keys(sentence.explanations).forEach(function (part) {
+        if (newText.includes(part)) edited.explanations[part] = sentence.explanations[part];
+      });
+    }
 
     // Audio: the file and part chosen in the picker (the file itself stays in the library)
     applyAudio(edited, editAudioPicker.value());
@@ -2739,6 +2753,8 @@ const timingJobs = new Map(); // id → the running job (so a file is never aske
 // Read the saved timings into memory (at start-up)
 async function loadAllTimings() {
   for (const item of audioLibrary) {
+    // It failed on an earlier visit: don't send it again by itself ("Try again" still works)
+    if (item.timingFailed) timingState.set(item.id, { state: "failed", note: item.timingFailed.note });
     try {
       const words = await loadTiming(item.id);
       if (Array.isArray(words)) audioTimings.set(item.id, words);
@@ -2875,10 +2891,12 @@ function getExactTiming(id) {
     if (!item) return;
     timingState.set(id, { state: "working", note: "" });
     showTimingStatus(id);
+    let wasSent = false;
     try {
       if (!openaiKey) throw new Error(TIMING_ERROR);
       const file = await loadAudioFile(id);
       if (!file) throw new Error("The sound file isn't on this device.");
+      wasSent = navigator.onLine; // Being offline doesn't count as a failed file
       const fileName = file.name || item.name + ".mp3";
       const languageCode = whisperLanguage(item.language);
       let words;
@@ -2893,8 +2911,15 @@ function getExactTiming(id) {
       await storeTiming(id, words);
       audioTimings.set(id, words);
       timingState.delete(id);
+      delete item.timingFailed;
+      saveAudioLibrary();
     } catch (error) {
-      timingState.set(id, { state: "failed", note: error.message === TIMING_ERROR ? "" : error.message });
+      const note = error.message === TIMING_ERROR ? "" : error.message;
+      timingState.set(id, { state: "failed", note: note });
+      if (wasSent) {
+        item.timingFailed = { note: note }; // Saved, so the next start knows about it too
+        saveAudioLibrary();
+      }
     }
     timingJobs.delete(id);
     showTimingStatus(id);
@@ -2951,7 +2976,12 @@ async function getAllTimings() {
   });
   timingAllStatus.hidden = false;
   if (missing.length === 0) {
-    timingAllStatus.textContent = audioLibrary.length > 0 ? "Every audio has exact timing." : "";
+    const failedBefore = audioLibrary.filter(function (item) { return !audioTimings.has(item.id); }).length;
+    if (failedBefore > 0) {
+      timingAllStatus.textContent = failedBefore + " audio(s) couldn't get exact timing. Press Try again in the Audio tab.";
+    } else {
+      timingAllStatus.textContent = audioLibrary.length > 0 ? "Every audio has exact timing." : "";
+    }
     return;
   }
   if (!openaiKey) {
@@ -3778,6 +3808,12 @@ openaiForm.addEventListener("submit", function (event) {
   const typedKey = openaiKeyInput.value.trim();
   if (typedKey) {
     openaiKey = typedKey; // An empty box keeps the key that's already saved
+    // Files may have failed because of the old key, so give them all another go
+    audioLibrary.forEach(function (item) {
+      delete item.timingFailed;
+      timingState.delete(item.id);
+    });
+    saveAudioLibrary();
   }
   openaiModel = openaiModelInput.value.trim() || DEFAULT_MODEL;
   save("openaiKey", openaiKey);
@@ -5612,7 +5648,7 @@ makeQuestionsButton.addEventListener("click", async function () {
   practiceEntry = entry;
   practiceLanguage = myLanguage;
   const round = ++practiceRound;
-  showQuizStatus("Making " + level + " questions about " + practiceTarget + "s…");
+  showQuizStatus("Making " + level + " questions about " + targetWords(practiceTarget).status + "…");
 
   try {
     const questions = await makeQuestionSet(entry, level, practiceTarget);
@@ -5621,7 +5657,7 @@ makeQuestionsButton.addEventListener("click", async function () {
     if (questions.length === 0) {
       showQuizStatus("GPT's questions couldn't be used. Please try again.");
     } else {
-      showQuizStatus(level + " · " + practiceTarget + "s"); // No sentence preview: it could give answers away
+      showQuizStatus(level + " · " + targetWords(practiceTarget).status); // No sentence preview: it could give answers away
       showQuestions(questions);
     }
   } catch (error) {
