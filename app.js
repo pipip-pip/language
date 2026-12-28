@@ -2371,6 +2371,15 @@ function showImmerse() {
 const SPEECH_LANGUAGES = {
   English: "en-GB", French: "fr-FR", German: "de-DE", Polish: "pl-PL", Turkish: "tr-TR",
 };
+// How each language should sound in Explore's Gemini voices: a natural native accent
+// (English always British). Sent as a speaking style, never as text, so it's never read aloud.
+const SPEECH_ACCENTS = {
+  English: "Natural British English with a standard southern British accent, never American. Clear and relaxed.",
+  French: "Natural French as spoken in France. Clear and relaxed.",
+  German: "Natural standard German as spoken in Germany. Clear and relaxed.",
+  Polish: "Natural standard Polish, like a native speaker from Poland. Clear and relaxed.",
+  Turkish: "Natural standard Turkish as spoken in Istanbul. Clear and relaxed.",
+};
 
 // The speaker and stop icons (drawn in the button's text colour, so they suit every theme)
 const SPEAKER_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
@@ -3830,6 +3839,41 @@ openaiForget.addEventListener("click", function () {
 });
 
 showOpenaiStatus();
+
+
+// ===== Google Gemini: settings (only for the Listen button in Explore) =====
+// Like the OpenAI key: kept only in this browser (localStorage), never in the website's files or in backups.
+const geminiForm = document.getElementById("gemini-form");
+const geminiKeyInput = document.getElementById("gemini-key");
+const geminiForget = document.getElementById("gemini-forget");
+const geminiStatus = document.getElementById("gemini-status");
+
+let geminiKey = loadSaved("geminiKey", "");
+
+function showGeminiStatus() {
+  geminiKeyInput.value = "";
+  // Only the last 4 characters are ever shown
+  geminiKeyInput.placeholder = geminiKey ? "Saved (ends in …" + geminiKey.slice(-4) + ")" : "AIza...";
+  geminiStatus.textContent = geminiKey ? "Connected: a key is saved on this device." : "No key saved yet.";
+}
+
+geminiForm.addEventListener("submit", function (event) {
+  event.preventDefault();
+  const typedKey = geminiKeyInput.value.trim();
+  if (typedKey) {
+    geminiKey = typedKey; // An empty box keeps the key that's already saved
+    save("geminiKey", geminiKey);
+  }
+  showGeminiStatus();
+});
+
+geminiForget.addEventListener("click", function () {
+  geminiKey = "";
+  save("geminiKey", null);
+  showGeminiStatus();
+});
+
+showGeminiStatus();
 
 // The whole app uses UK English, so everything GPT writes in English does too
 // (meanings, translations, explanations, picture descriptions). Added to every request here, in one place.
@@ -6000,6 +6044,7 @@ const todayPlace = makePlace("today");
 const historyPlace = makePlace("history");
 
 function clearPlace(place) {
+  if (voicePlace === place) stopPart(); // The text goes, so its sound stops too
   place.view.innerHTML = "";
   place.list.innerHTML = "";
   place.shown = null;
@@ -6404,6 +6449,247 @@ todayReadButton.addEventListener("click", function () { writeToday("read"); });
 levelButtons.forEach(function (button) { button.addEventListener("click", showToday); });
 
 
+// ----- Listen: natural voices from Google Gemini -----
+// The audio is made only when you press a button (it can cost money), once per text, and saved
+// on this device (IndexedDB) under the text's id + "#voice". It's not in audioLibrary, so it isn't
+// in the Audio tab, isn't sent for exact timing, and isn't in backups (it can be made again).
+const GEMINI_VOICE_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent";
+const DIALOGUE_VOICES = ["Kore", "Orus"]; // The first speaker, the second speaker
+const voicesBeingMade = new Map(); // text id → a promise, so a second press never pays twice
+let voicePlace = null; // The place (Today or History) whose text is playing right now
+
+function voiceId(piece) {
+  return piece.id + "#voice";
+}
+
+// What we send to Google. "text" holds only the words to say: the accent goes in "style",
+// so it's never read aloud. Dialogue lines say which of the two people speaks.
+function voiceRequest(piece) {
+  const style = SPEECH_ACCENTS[piece.language];
+  const speechConfig = {};
+  if (SPEECH_LANGUAGES[piece.language]) speechConfig.languageCode = SPEECH_LANGUAGES[piece.language];
+  let parts;
+  if (piece.kind === "dialogue") {
+    parts = piece.lines.map(function (line) {
+      const metadata = { speaker: line.speaker === 1 ? "Speaker2" : "Speaker1" };
+      if (style) metadata.style = style;
+      return { text: line.text, speechMetadata: metadata };
+    });
+    speechConfig.multiSpeakerVoiceConfig = {
+      speakerVoiceConfigs: ["Speaker1", "Speaker2"].map(function (speaker, index) {
+        return { speaker: speaker, voiceConfig: { prebuiltVoiceConfig: { voiceName: DIALOGUE_VOICES[index] } } };
+      }),
+    };
+  } else {
+    // A read: the title, then the lines, one per row
+    const text = [piece.title].concat(piece.lines.map(function (line) { return line.text; }))
+      .filter(Boolean).join("\n");
+    const part = { text: text };
+    if (style) part.speechMetadata = { style: style };
+    parts = [part];
+    speechConfig.voiceConfig = { prebuiltVoiceConfig: { voiceName: DIALOGUE_VOICES[0] } };
+  }
+  return {
+    contents: [{ role: "user", parts: parts }],
+    generationConfig: { responseModalities: ["AUDIO"], speechConfig: speechConfig },
+  };
+}
+
+// Base64 text → the bytes it stands for
+function bytesFromBase64(text) {
+  const letters = atob(text);
+  const bytes = new Uint8Array(letters.length);
+  for (let i = 0; i < letters.length; i++) bytes[i] = letters.charCodeAt(i);
+  return bytes;
+}
+
+// Raw 16-bit mono sound needs a 44-byte WAV header in front of it before it can be played
+function wavFromRawSound(bytes, rate) {
+  const header = new DataView(new ArrayBuffer(44));
+  const writeText = function (at, text) {
+    for (let i = 0; i < text.length; i++) header.setUint8(at + i, text.charCodeAt(i));
+  };
+  writeText(0, "RIFF");
+  header.setUint32(4, 36 + bytes.length, true);
+  writeText(8, "WAVE");
+  writeText(12, "fmt ");
+  header.setUint32(16, 16, true); // The size of this "fmt " part
+  header.setUint16(20, 1, true); // Plain sound samples (PCM)
+  header.setUint16(22, 1, true); // Mono
+  header.setUint32(24, rate, true);
+  header.setUint32(28, rate * 2, true); // Bytes per second
+  header.setUint16(32, 2, true); // Bytes per sample
+  header.setUint16(34, 16, true); // Bits per sample
+  writeText(36, "data");
+  header.setUint32(40, bytes.length, true);
+  return new Blob([header.buffer, bytes], { type: "audio/wav" });
+}
+
+// Google's answer → a sound file, or null if there's no (complete) audio in it
+function soundFromAnswer(answer) {
+  const candidate = answer && answer.candidates && answer.candidates[0];
+  if (!candidate || candidate.finishReason !== "STOP") return null;
+  const parts = (candidate.content && candidate.content.parts) || [];
+  const audio = parts.find(function (part) { return part.inlineData && part.inlineData.data; });
+  if (!audio) return null;
+  const bytes = bytesFromBase64(audio.inlineData.data);
+  const type = (audio.inlineData.mimeType || "").toLowerCase();
+  if (type.startsWith("audio/l16") || type.startsWith("audio/pcm")) {
+    const rate = type.match(/rate=(\d+)/);
+    return wavFromRawSound(bytes, rate ? Number(rate[1]) : 24000);
+  }
+  return new Blob([bytes], { type: type || "audio/wav" }); // Normally already a complete WAV file
+}
+
+// Ask Google for the audio of one text. Gives back a sound file, or throws an error in plain words.
+async function askGeminiForVoice(piece) {
+  let response;
+  try {
+    response = await fetch(GEMINI_VOICE_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": geminiKey }, // Never in the address
+      body: JSON.stringify(voiceRequest(piece)),
+    });
+  } catch {
+    throw new Error(navigator.onLine
+      ? "Couldn't reach Google. Check your internet connection and try again."
+      : "No internet connection. Connect and press Listen again.");
+  }
+  let answer = null;
+  try { answer = await response.json(); } catch { /* Not JSON: handled below */ }
+  if (!response.ok) {
+    const problem = answer && answer.error ? (answer.error.message || "") + " " + (answer.error.status || "") : "";
+    if (response.status === 429) {
+      throw new Error("Too many requests to Google right now (or your free limit is used up). Wait a minute and try again.");
+    }
+    if (response.status === 401 || response.status === 403 || /api key|API_KEY/i.test(problem)) {
+      throw new Error("Google didn't accept your Gemini key. Check it in ⚙️ Settings → Google Gemini (voices).");
+    }
+    throw new Error("Google couldn't make the audio this time (error " + response.status + "). Try again later.");
+  }
+  const sound = soundFromAnswer(answer);
+  if (!sound) throw new Error("Google didn't send back the audio this time. Try again later.");
+  return sound;
+}
+
+// Make the audio and save it. The old audio (if any) stays until the new one has arrived.
+function makeVoice(piece) {
+  const id = voiceId(piece);
+  const making = askGeminiForVoice(piece).then(async function (sound) {
+    await storeAudioFile(id, sound);
+    decodedAudio.delete(id); // Or the old sound would keep playing from memory
+    // Deleted while it was being made: don't keep it
+    if (!storyHistory.includes(piece)) await removeAudioFile(id);
+  });
+  voicesBeingMade.set(id, making);
+  making.finally(function () { voicesBeingMade.delete(id); }).catch(function () { /* Shown by the row */ });
+  return making;
+}
+
+// The Listen row above a dialogue or read: [Listen] [Make it again], and a status line under them
+function makeListenRow(piece, place) {
+  const id = voiceId(piece);
+  const row = document.createElement("div");
+  row.className = "piece-listen";
+  const buttons = document.createElement("div");
+  buttons.className = "edit-buttons";
+  const listen = document.createElement("button");
+  listen.type = "button";
+  const again = document.createElement("button");
+  again.type = "button";
+  again.className = "small-button";
+  again.textContent = "Make it again";
+  const status = document.createElement("p");
+  status.className = "hint status-line";
+  status.hidden = true;
+  buttons.append(listen, again);
+  row.append(buttons, status);
+
+  let hasVoice = false;
+  let playing = false;
+
+  const showMessage = function (message) {
+    status.textContent = message;
+    status.hidden = !message;
+  };
+  const update = function () {
+    const making = voicesBeingMade.has(id);
+    listen.textContent = making ? "Making the audio…" : playing ? "Stop" : "Listen";
+    listen.disabled = making;
+    again.hidden = !hasVoice;
+    again.disabled = making;
+  };
+
+  const play = function () {
+    stopAudio(); // Anything else playing stops first, so two sounds never overlap
+    playing = true;
+    voicePlace = place;
+    update();
+    const finished = function () {
+      playing = false;
+      if (voicePlace === place) voicePlace = null;
+      update();
+    };
+    playPart(id, 0, null, 1, {
+      whenEnded: finished,
+      whenStopped: finished,
+      whenFailed: function (message) {
+        finished();
+        showMessage(message);
+      },
+    });
+  };
+
+  // Make (or make again) the audio, then play it, unless you've left the text meanwhile
+  const make = async function () {
+    if (voicesBeingMade.has(id)) return; // Already being made: never pay twice
+    if (!geminiKey) {
+      showMessage("Add your Google Gemini key in ⚙️ Settings → Google Gemini (voices) first.");
+      return;
+    }
+    if (playing) stopPart();
+    showMessage("");
+    const making = makeVoice(piece);
+    update();
+    try {
+      await making;
+    } catch (error) {
+      update();
+      showMessage(error.message);
+      return;
+    }
+    hasVoice = true;
+    update();
+    if (row.isConnected && place.shown === piece) play();
+  };
+
+  listen.addEventListener("click", function () {
+    wakeUpAudio(); // Straight away, before any waiting: iPhone only allows sound that starts from a tap
+    if (voicesBeingMade.has(id)) return;
+    if (playing) {
+      stopPart();
+      return;
+    }
+    if (hasVoice) play();
+    else make();
+  });
+  again.addEventListener("click", function () {
+    wakeUpAudio();
+    make();
+  });
+
+  // Is there saved audio already? (And if it's still being made from before, wait for it, without playing)
+  const being = voicesBeingMade.get(id);
+  if (being) being.then(function () { hasVoice = true; }, function () { /* Not made */ }).then(update);
+  loadAudioFile(id).then(function (file) {
+    if (file) hasVoice = true;
+    update();
+  }, function () { /* Can't tell: it's made on the first press */ });
+  update();
+  return row;
+}
+
+
 // ----- Showing a text -----
 // Show a dialogue, read or old story in a place, then "Start the questions".
 // moreLabel and more: the button under the last question (Map and Review only).
@@ -6425,6 +6711,7 @@ function showPiece(piece, place, moreLabel, more) {
   about.className = "hint piece-about";
   about.textContent = pieceLabel(piece, true);
   details.append(summary, about);
+  if (kind !== "story") details.append(makeListenRow(piece, place)); // Old stories have no voice
 
   if (kind === "story") {
     appendStoryScenes(details, piece);
@@ -7165,6 +7452,10 @@ function deleteStory(piece) {
   }
   if (pieceKind(piece) === "story") {
     piece.scenes.forEach(function (scene, index) { removeAudioFile(piece.id + "#pic" + (index + 1)); });
+  } else {
+    // Its Listen audio goes too (from memory as well)
+    decodedAudio.delete(voiceId(piece));
+    removeAudioFile(voiceId(piece));
   }
   if (historyPlace.shown === piece) clearPlace(historyPlace);
   if (todayPlace.shown === piece) showToday();

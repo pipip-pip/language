@@ -5000,6 +5000,11 @@ button[aria-disabled="true"] {
   margin: 2px 0 8px;
 }
 
+/* Listen / Make it again above a dialogue or read (left-aligned, like the other main buttons) */
+.piece-listen {
+  margin: 0 0 12px;
+}
+
 .story-start {
   margin: 4px 0 8px;
   text-align: center;

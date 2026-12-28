@@ -451,12 +451,30 @@
       <p id="timing-all-status" class="hint status-line" hidden></p>
     </section>
 
+    <!-- Google Gemini: only for the Listen button in Explore. The key is kept only in this browser -->
+    <section class="box">
+      <h2>Google Gemini (voices)</h2>
+      <p class="hint">Paste your Google Gemini API key here to hear Explore's dialogues and reads with natural voices. It's saved only in this browser on this device, never in the website's files.</p>
+      <form id="gemini-form" class="openai-form">
+        <label>
+          API key
+          <input id="gemini-key" type="password" placeholder="AIza..." autocomplete="off">
+        </label>
+        <div class="edit-buttons">
+          <button type="submit">Save key</button>
+          <button type="button" id="gemini-forget" class="small-button">Forget key</button>
+        </div>
+      </form>
+      <p id="gemini-status" class="hint status-line"></p>
+    </section>
+
     <!-- Backup: everything in one file, to keep safe or to move to another device -->
     <section class="box">
       <h2>Backup</h2>
       <p class="hint">Download one file with all your sentences, settings and the audio files themselves
         (the sound, not just their names). Keep it somewhere safe (e.g. iCloud Drive). Restore it here,
-        or on another device, to get everything back. Your OpenAI key isn't included, for safety.</p>
+        or on another device, to get everything back. Your OpenAI and Gemini keys aren't included, for safety.
+        Explore's Listen audio isn't included either: press Listen to make it again.</p>
       <div class="edit-buttons">
         <button type="button" id="backup-download">Download backup</button>
         <button type="button" id="backup-restore" class="small-button">Restore backup</button>
