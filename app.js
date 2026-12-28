@@ -1173,20 +1173,13 @@ function fillLanguageMenu() {
   storiesLanguageName.textContent = languageName.textContent;
   storiesLanguageButton.setAttribute("aria-label", "Language: " + languageName.textContent);
 
-  // The big title (and the browser tab's name) show the chosen language
-  // The name gets its own span, so a theme can give it a metallic fill without hiding the flag
+  // The big title (and the browser tab's name) always show the app's name, not the language
+  // The name gets its own span, so a theme can give it a metallic fill
   const titleName = document.createElement("span");
   titleName.className = "page-title-text";
-  titleName.textContent = myLanguage || "Language Study";
+  titleName.textContent = "Moly Lingual";
   pageTitle.replaceChildren(titleName);
-  // The flag gets its own span too, so it's the same size in every theme
-  if (LANGUAGE_FLAGS[myLanguage]) {
-    const titleFlag = document.createElement("span");
-    titleFlag.className = "page-title-flag";
-    titleFlag.textContent = LANGUAGE_FLAGS[myLanguage];
-    pageTitle.append(titleFlag);
-  }
-  document.title = myLanguage ? languageLabel(myLanguage) : "Video Study";
+  document.title = "Moly Lingual";
 
   fillLanguageItems(languageDropdown, languageMenu, myLanguage, chooseMyLanguage);
   fillLanguageItems(storiesLanguageDropdown, storiesLanguageMenu, myLanguage, chooseMyLanguage);

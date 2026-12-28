@@ -33,7 +33,7 @@ Scripts load in this order: `topics.js` → `ai-topics.js` → `app.js`. They sh
 
 ## Features (UI tour)
 
-- **Header:** the centred title shows the chosen language. The language dropdown (`#language-dropdown`) that sets `myLanguage` is the first thing in the Study tab (`#study-tab > .dropdown`, on its own row, centred with `width: fit-content; margin: 0 auto`, its list centred under it); the sentence forms have their own copy of the button (see Sentences tab).
+- **Header:** the centred title always shows the app name "Moly Lingual" (set in `fillLanguageMenu`, also the browser tab name), not the chosen language or its flag. The language dropdown (`#language-dropdown`) that sets `myLanguage` is the first thing in the Study tab (`#study-tab > .dropdown`, on its own row, centred with `width: fit-content; margin: 0 auto`, its list centred under it); the sentence forms have their own copy of the button (see Sentences tab).
 - **Study tab**
   - *Select entry:* the sentences in the current language, grouped by audio file (`showEntries`: a list of groups, newest audio first, plus "📝 Without audio"; `openEntryGroup` = opened group, saved in `view`). Inside a group, `showGroupEntries` lists entries numbered in audio order with their part ("#2 · 1:05:500 – 1:20:250", via `timeLabel`), two-line previews, and the selected one in full. With no audio at all, entries are listed directly. Clicking one sets `selectedEntry`.
   - *Practice* subtab:
