@@ -6466,8 +6466,9 @@ function voiceId(piece) {
 // so it's never read aloud. Dialogue lines say which of the two people speaks.
 function voiceRequest(piece) {
   const style = SPEECH_ACCENTS[piece.language];
+  // No languageCode: Google works out the language from the words themselves, and a setting
+  // it doesn't know can make it refuse the whole request (then nothing is spoken)
   const speechConfig = {};
-  if (SPEECH_LANGUAGES[piece.language]) speechConfig.languageCode = SPEECH_LANGUAGES[piece.language];
   let parts;
   if (piece.kind === "dialogue") {
     parts = piece.lines.map(function (line) {
@@ -6525,20 +6526,42 @@ function wavFromRawSound(bytes, rate) {
   return new Blob([header.buffer, bytes], { type: "audio/wav" });
 }
 
-// Google's answer → a sound file, or null if there's no (complete) audio in it
+// Is this a complete WAV file? (It starts with "RIFF" … "WAVE")
+function isWav(bytes) {
+  return bytes.length > 44 && String.fromCharCode.apply(null, bytes.subarray(0, 4)) === "RIFF" &&
+    String.fromCharCode.apply(null, bytes.subarray(8, 12)) === "WAVE";
+}
+
+// Google's answer → a sound file, or null if there's no (complete) audio in it.
+// The audio can come in more than one piece (e.g. one per dialogue line): they're joined into one.
 function soundFromAnswer(answer) {
   const candidate = answer && answer.candidates && answer.candidates[0];
-  if (!candidate || candidate.finishReason !== "STOP") return null;
+  if (!candidate) return null;
+  // STOP = finished normally. Anything else (e.g. MAX_TOKENS) means the audio was cut short.
+  if (candidate.finishReason && candidate.finishReason !== "STOP") return null;
   const parts = (candidate.content && candidate.content.parts) || [];
-  const audio = parts.find(function (part) { return part.inlineData && part.inlineData.data; });
-  if (!audio) return null;
-  const bytes = bytesFromBase64(audio.inlineData.data);
-  const type = (audio.inlineData.mimeType || "").toLowerCase();
-  if (type.startsWith("audio/l16") || type.startsWith("audio/pcm")) {
-    const rate = type.match(/rate=(\d+)/);
-    return wavFromRawSound(bytes, rate ? Number(rate[1]) : 24000);
-  }
-  return new Blob([bytes], { type: type || "audio/wav" }); // Normally already a complete WAV file
+  const audios = parts.filter(function (part) { return part.inlineData && part.inlineData.data; });
+  if (audios.length === 0) return null;
+  const pieces = audios.map(function (part) {
+    return { bytes: bytesFromBase64(part.inlineData.data), type: (part.inlineData.mimeType || "").toLowerCase() };
+  });
+  // Only one complete WAV file: use it as it is
+  if (pieces.length === 1 && isWav(pieces[0].bytes)) return new Blob([pieces[0].bytes], { type: "audio/wav" });
+  // Otherwise: take the plain sound out of every piece and put one WAV header in front
+  let rate = 24000;
+  const sounds = pieces.map(function (piece) {
+    if (isWav(piece.bytes)) {
+      rate = new DataView(piece.bytes.buffer).getUint32(24, true); // The WAV header says its rate
+      return piece.bytes.subarray(44); // Skip the 44-byte header
+    }
+    const found = piece.type.match(/rate=(\d+)/);
+    if (found) rate = Number(found[1]);
+    return piece.bytes; // Raw sound (audio/L16 or audio/pcm) has no header
+  });
+  const joined = new Uint8Array(sounds.reduce(function (total, sound) { return total + sound.length; }, 0));
+  let at = 0;
+  sounds.forEach(function (sound) { joined.set(sound, at); at += sound.length; });
+  return wavFromRawSound(joined, rate);
 }
 
 // Ask Google for the audio of one text. Gives back a sound file, or throws an error in plain words.
@@ -6565,10 +6588,17 @@ async function askGeminiForVoice(piece) {
     if (response.status === 401 || response.status === 403 || /api key|API_KEY/i.test(problem)) {
       throw new Error("Google didn't accept your Gemini key. Check it in ⚙️ Settings → Google Gemini (voices).");
     }
-    throw new Error("Google couldn't make the audio this time (error " + response.status + "). Try again later.");
+    // Google's own words say what went wrong, so they're shown too (they help find the problem)
+    throw new Error("Google couldn't make the audio (error " + response.status + ")" +
+      (problem.trim() ? ": " + problem.trim() : ". Try again later."));
   }
   const sound = soundFromAnswer(answer);
-  if (!sound) throw new Error("Google didn't send back the audio this time. Try again later.");
+  if (!sound) {
+    const candidate = answer && answer.candidates && answer.candidates[0];
+    const reason = candidate && candidate.finishReason ? " (" + candidate.finishReason + ")" :
+      answer && answer.promptFeedback && answer.promptFeedback.blockReason ? " (" + answer.promptFeedback.blockReason + ")" : "";
+    throw new Error("Google didn't send back the audio this time" + reason + ". Try again later.");
+  }
   return sound;
 }
 
