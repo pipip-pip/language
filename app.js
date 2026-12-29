@@ -1177,9 +1177,9 @@ function fillLanguageMenu() {
   // The name gets its own span, so a theme can give it a metallic fill
   const titleName = document.createElement("span");
   titleName.className = "page-title-text";
-  titleName.textContent = "Moly Lingual";
+  titleName.textContent = "Molty Lingual";
   pageTitle.replaceChildren(titleName);
-  document.title = "Moly Lingual";
+  document.title = "Molty Lingual";
 
   fillLanguageItems(languageDropdown, languageMenu, myLanguage, chooseMyLanguage);
   fillLanguageItems(storiesLanguageDropdown, storiesLanguageMenu, myLanguage, chooseMyLanguage);
