@@ -2406,29 +2406,42 @@ loopButtons.forEach(function (button) {
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5];
 let audioSpeed = Number(loadSaved("audioSpeed", 1));
 if (!SPEEDS.includes(audioSpeed)) audioSpeed = 1;
-const speedGroup = document.getElementById("audio-speed");
+// The same speed buttons are in Study and above every Explore text (one shared speed),
+// so choosing a speed in one place lights it up in all of them.
+const speedGroups = [];
 
 function showSpeeds() {
-  speedGroup.querySelectorAll("button").forEach(function (button) {
-    const chosen = Number(button.dataset.speed) === audioSpeed;
-    button.classList.toggle("selected", chosen);
-    button.setAttribute("aria-pressed", chosen);
+  speedGroups.forEach(function (group) {
+    group.querySelectorAll("button").forEach(function (button) {
+      const chosen = Number(button.dataset.speed) === audioSpeed;
+      button.classList.toggle("selected", chosen);
+      button.setAttribute("aria-pressed", chosen);
+    });
   });
 }
 
-SPEEDS.forEach(function (speed) {
-  const button = makeButton(speed + "×", "filter-button speed-button", function () {
-    audioSpeed = speed;
-    save("audioSpeed", audioSpeed);
-    showSpeeds();
-    changePartSpeed(speed); // Changes straight away, even in the middle of playing
+// Fill a group (a <span>) with one button per speed
+function fillSpeedButtons(group) {
+  SPEEDS.forEach(function (speed) {
+    const button = makeButton(speed + "×", "filter-button speed-button", function () {
+      audioSpeed = speed;
+      save("audioSpeed", audioSpeed);
+      showSpeeds();
+      changePartSpeed(speed); // Changes straight away, even in the middle of playing
+    });
+    button.dataset.speed = speed;
+    button.setAttribute("aria-label", "Playback speed " + speed + "×");
+    button.dataset.tip = "Playback speed " + speed + "×";
+    group.append(button);
   });
-  button.dataset.speed = speed;
-  button.setAttribute("aria-label", "Playback speed " + speed + "×");
-  button.dataset.tip = "Playback speed " + speed + "×";
-  speedGroup.append(button);
-});
-showSpeeds();
+  // Old Explore texts that were closed are dropped from the list, so it doesn't keep growing
+  for (let i = speedGroups.length - 1; i >= 0; i--) {
+    if (!speedGroups[i].isConnected && speedGroups[i].id !== "audio-speed") speedGroups.splice(i, 1);
+  }
+  speedGroups.push(group);
+  showSpeeds();
+}
+fillSpeedButtons(document.getElementById("audio-speed"));
 save("audioPause", null, true); // A setting that no longer exists: tidy it away
 
 // ===== Tooltips =====
@@ -2512,10 +2525,21 @@ function showAudioState() {
 // The short wait before the next repeat
 let repeatTimer = null;
 
+// Explore's Listen waiting between two repeats: { timer, finished } (see makeListenRow)
+let listenWait = null;
+function cancelListenWait() {
+  if (!listenWait) return;
+  clearTimeout(listenWait.timer);
+  const finished = listenWait.finished;
+  listenWait = null;
+  finished();
+}
+
 function stopAudio() {
   audioPlaying = false;
   audioEntry = null;
   clearTimeout(repeatTimer);
+  cancelListenWait(); // An Explore text waiting to play again doesn't start after this
   if ("speechSynthesis" in window) {
     speechSynthesis.cancel();
   }
@@ -6037,7 +6061,10 @@ const todayPlace = makePlace("today");
 const historyPlace = makePlace("history");
 
 function clearPlace(place) {
-  if (voicePlace === place) stopPart(); // The text goes, so its sound stops too
+  if (voicePlace === place) {
+    stopPart(); // The text goes, so its sound stops too
+    cancelListenWait(); // (Also when it's in the short wait before a repeat)
+  }
   place.view.innerHTML = "";
   place.list.innerHTML = "";
   place.shown = null;
@@ -6609,7 +6636,29 @@ function makeVoice(piece) {
   return making;
 }
 
-// The Listen row above a dialogue or read: [Listen] [Make it again], and a status line under them
+// How many times Listen plays a text: once (the default), 5 or 10 times, or until stopped.
+// Remembered apart from Study's repeat, because a whole dialogue 5 times is long.
+const LISTEN_LOOPS = [
+  { loops: "1", tip: "Play once" },
+  { loops: "5", tip: "Repeat 5 times" },
+  { loops: "10", tip: "Repeat 10 times" },
+  { loops: "infinite", tip: "Loop continuously" },
+];
+let listenLoops = String(loadSaved("listenLoops", "1"));
+if (!LISTEN_LOOPS.some(function (choice) { return choice.loops === listenLoops; })) listenLoops = "1";
+const LISTEN_GAP_SECONDS = 1.5; // The pause before a text starts again (at 1×; it stretches with the speed)
+
+// Light up the chosen repeat in every Listen row on screen (or only in "root", a row not shown yet)
+function showListenLoops(root) {
+  (root || document).querySelectorAll(".listen-loops .loop-button").forEach(function (button) {
+    const chosen = button.dataset.loops === listenLoops;
+    button.classList.toggle("selected", chosen);
+    button.setAttribute("aria-pressed", chosen);
+  });
+}
+
+// The Listen row above a dialogue or read: [Listen] [Make it again], the REPEAT and SPEED rows,
+// and a status line under them
 function makeListenRow(piece, place) {
   const id = voiceId(piece);
   const row = document.createElement("div");
@@ -6626,10 +6675,50 @@ function makeListenRow(piece, place) {
   status.className = "hint status-line";
   status.hidden = true;
   buttons.append(listen, again);
-  row.append(buttons, status);
+
+  // REPEAT and SPEED rows under the buttons, like Study's (the speed is the same one as Study's)
+  const options = document.createElement("div");
+  options.className = "listen-options";
+  const repeatLabel = document.createElement("span");
+  repeatLabel.className = "audio-row-label";
+  repeatLabel.setAttribute("aria-hidden", "true");
+  repeatLabel.textContent = "Repeat";
+  const loops = document.createElement("span");
+  loops.className = "audio-buttons listen-loops";
+  loops.setAttribute("role", "group");
+  loops.setAttribute("aria-label", "Repeat");
+  LISTEN_LOOPS.forEach(function (choice) {
+    const button = makeButton("", "filter-button loop-button", function () {
+      listenLoops = choice.loops;
+      save("listenLoops", listenLoops);
+      showListenLoops();
+    });
+    button.dataset.loops = choice.loops;
+    button.dataset.tip = choice.tip;
+    button.setAttribute("aria-label", choice.tip);
+    // The same pictures as Study's repeat buttons ("Once" is just the word)
+    const study = document.querySelector('#audio-controls .loop-button[data-loops="' + choice.loops + '"]');
+    if (study) button.innerHTML = study.innerHTML;
+    else button.textContent = "Once";
+    loops.append(button);
+  });
+  const speedLabel = document.createElement("span");
+  speedLabel.className = "audio-row-label";
+  speedLabel.setAttribute("aria-hidden", "true");
+  speedLabel.textContent = "Speed";
+  const speeds = document.createElement("span");
+  speeds.className = "audio-buttons listen-speeds";
+  speeds.setAttribute("role", "group");
+  speeds.setAttribute("aria-label", "Playback speed");
+  options.append(repeatLabel, loops, speedLabel, speeds);
+  row.append(buttons, options, status);
+  fillSpeedButtons(speeds);
+  showListenLoops(row);
+  options.querySelectorAll("[data-tip]").forEach(addTooltip); // Hover (or press and hold) to see what each does
 
   let hasVoice = false;
   let playing = false;
+  let timesPlayed = 0;
 
   const showMessage = function (message) {
     status.textContent = message;
@@ -6641,26 +6730,63 @@ function makeListenRow(piece, place) {
     listen.disabled = making;
     again.hidden = !hasVoice;
     again.disabled = making;
+    // While repeating: "2 / 5" (or "2 / ∞") in the status line
+    if (playing && listenLoops !== "1") {
+      const total = listenLoops === "infinite" ? "∞" : listenLoops;
+      showMessage("Playing " + Math.min(timesPlayed + 1, Number(listenLoops) || Infinity) + " / " + total);
+    } else if (status.dataset.counting) {
+      showMessage("");
+    }
+    status.dataset.counting = playing && listenLoops !== "1" ? "yes" : "";
   };
 
-  const play = function () {
-    stopAudio(); // Anything else playing stops first, so two sounds never overlap
-    playing = true;
-    voicePlace = place;
+  const finished = function () {
+    playing = false;
+    if (voicePlace === place) voicePlace = null;
     update();
-    const finished = function () {
-      playing = false;
-      if (voicePlace === place) voicePlace = null;
-      update();
-    };
-    playPart(id, 0, null, 1, {
-      whenEnded: finished,
+  };
+
+  // Play it once from the start; when it ends, again after a short gap, until the chosen number of times
+  const playOnce = function () {
+    playPart(id, 0, null, audioSpeed, {
+      whenEnded: function () {
+        timesPlayed++;
+        // (Read when it ends, so changing Repeat in the middle counts too)
+        const done = listenLoops !== "infinite" && timesPlayed >= Number(listenLoops);
+        if (done || !row.isConnected || place.shown !== piece) {
+          finished();
+          return;
+        }
+        listenWait = {
+          finished: finished,
+          timer: setTimeout(function () {
+            listenWait = null;
+            update(); // The counter moves on when the next round starts
+            playOnce();
+          }, LISTEN_GAP_SECONDS / audioSpeed * 1000),
+        };
+      },
       whenStopped: finished,
       whenFailed: function (message) {
         finished();
         showMessage(message);
       },
     });
+  };
+
+  const play = function () {
+    stopAudio(); // Anything else playing stops first, so two sounds never overlap
+    playing = true;
+    timesPlayed = 0;
+    voicePlace = place;
+    update();
+    playOnce();
+  };
+
+  // Stop it, whether it's playing or waiting for the next repeat
+  const stop = function () {
+    stopPart();
+    cancelListenWait();
   };
 
   // Make (or make again) the audio, then play it, unless you've left the text meanwhile
@@ -6670,7 +6796,7 @@ function makeListenRow(piece, place) {
       showMessage("Add your Google Gemini key in ⚙️ Settings → Google Gemini (voices) first.");
       return;
     }
-    if (playing) stopPart();
+    if (playing) stop();
     showMessage("");
     const making = makeVoice(piece);
     update();
@@ -6690,7 +6816,7 @@ function makeListenRow(piece, place) {
     wakeUpAudio(); // Straight away, before any waiting: iPhone only allows sound that starts from a tap
     if (voicesBeingMade.has(id)) return;
     if (playing) {
-      stopPart();
+      stop();
       return;
     }
     if (hasVoice) play();
@@ -7390,6 +7516,9 @@ storyReviewQuiz.button.addEventListener("click", function () {
 
 // ----- History: every past text, by level -----
 const storyHistoryList = document.getElementById("story-history-list");
+const historyPanel = document.getElementById("story-history-panel");
+const historyBackBottom = document.getElementById("history-back-bottom");
+let historyListScroll = 0; // How far down the list was when a text was opened
 const storyHistoryEmpty = document.getElementById("story-history-empty");
 let confirmingStoryId = null; // The text waiting for "Delete it?"
 
@@ -7414,6 +7543,10 @@ function showStoryHistory() {
     group.forEach(function (piece) { list.append(makeHistoryRow(piece)); });
     storyHistoryList.append(list);
   });
+
+  // While a text is open, only the text shows (the filter and list hide, see style.css)
+  historyPanel.classList.toggle("reading", historyPlace.shown !== null);
+  historyBackBottom.hidden = historyPlace.shown === null;
 }
 
 // One past text: its title, "Dialogue · Health · At the pharmacy", and Open / Delete
@@ -7451,17 +7584,26 @@ function makeHistoryRow(piece) {
   return row;
 }
 
-// Open a past text above the list, to read it and answer its questions again
-function openStory(piece) {
-  showPiece(piece, historyPlace);
-  const close = makeButton("Close", "filter-button piece-close", function () {
-    clearPlace(historyPlace);
-    showStoryHistory();
-  });
-  historyPlace.view.prepend(close);
+// Open a past text to read it and answer its questions again. It shows on its own, from its
+// first line (the list hides meanwhile), so you never have to scroll up past the list to find it.
+// "← Back to the list" (at the top, and again at the bottom) takes you back to where you were.
+
+function closeStory() {
+  clearPlace(historyPlace);
   showStoryHistory();
-  historyPlace.view.closest(".panel-scroll").scrollTop = 0;
-  historyPlace.view.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  historyPlace.view.closest(".panel-scroll").scrollTop = historyListScroll;
+}
+historyBackBottom.addEventListener("click", closeStory);
+
+function openStory(piece) {
+  const area = historyPlace.view.closest(".panel-scroll");
+  if (!historyPlace.shown) historyListScroll = area.scrollTop;
+  showPiece(piece, historyPlace);
+  historyPlace.view.prepend(makeButton("← Back to the list", "filter-button piece-close", closeStory));
+  showStoryHistory();
+  area.scrollTop = 0;
+  // If the top of the box is above the screen (the page was scrolled down), bring it back into view
+  if (historyPanel.getBoundingClientRect().top < 0) historyPanel.scrollIntoView({ block: "start" });
 }
 
 // Remove a text for good (with its known words, and an old story's saved pictures)
@@ -7527,7 +7669,7 @@ showStoryForLanguage();
 // The theme is left out too: it belongs to the device, so a restore never changes it
 // (and a "theme" inside an older backup is simply ignored).
 const BACKUP_KEYS = ["sentences", "audioLibrary", "myLanguage", "myLanguages", LEVEL_KEY,
-  "practiceTarget", "audioLoops", "audioSpeed", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong", "storyHistory", "seasonStories"];
+  "practiceTarget", "audioLoops", "audioSpeed", "listenLoops", "openaiModel", "view", "knownWords", "knownByEntry", "knownWithoutEntry", "learningIds", "followAlong", "storyHistory", "seasonStories"];
 // ("storyHistory" holds Explore's dialogues and reads, and the old stories as text.
 //  "seasonStories" is the old format: it only exists in older backups, and is moved over after the restore)
 // ("knownWords" is the old format: it only exists in older backups, and is moved over after the restore)

@@ -4901,6 +4901,19 @@ button[aria-disabled="true"] {
 .piece-close {
   margin-top: 4px;
 }
+#history-back-bottom { margin-top: 12px; }
+#history-back-bottom[hidden] { display: none; }
+
+/* History with a text open: just the text (the level filter and the list come back on "Back to the list") */
+#story-history-panel.reading #story-history-filter,
+#story-history-panel.reading #story-history-list,
+#story-history-panel.reading #story-history-empty {
+  display: none;
+}
+/* Nothing under the text to separate it from now */
+#story-history-panel.reading #history-view:not(:empty) {
+  border-bottom: none;
+}
 
 /* History: one row per text, grouped under level headings */
 .story-history-group {
@@ -5003,6 +5016,40 @@ button[aria-disabled="true"] {
 /* Listen / Make it again above a dialogue or read (left-aligned, like the other main buttons) */
 .piece-listen {
   margin: 0 0 12px;
+}
+
+/* REPEAT and SPEED under Listen: label | buttons, both rows of buttons starting at the same place */
+.listen-options {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.listen-options .audio-row-label {
+  justify-self: start;
+  padding-left: 0;
+}
+/* Holding a finger on these buttons shows their tooltip, not the iPhone's copy menu */
+.listen-options button {
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+/* Phone: each small label above its buttons, and the five speeds across the full width */
+@media (max-width: 600px) {
+  .listen-options { grid-template-columns: minmax(0, 1fr); }
+  .listen-options .audio-row-label { margin: 6px 0 0; }
+  .listen-speeds {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .listen-speeds .speed-button {
+    min-width: 0;
+    padding-left: 2px;
+    padding-right: 2px;
+    white-space: nowrap;
+  }
 }
 
 .story-start {
